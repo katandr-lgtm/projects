@@ -1,0 +1,17 @@
+# Optional: deploy from a terminal with `npx wrangler deploy`.
+# If you paste worker.js in the Cloudflare dashboard instead, you do not need this file.
+name = "app-links-saas"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "app-links-saas"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[triggers]
+crons = ["0 9 * * *"]
+
+[vars]
+BRAND_NAME = "GoTracking"
+PUBLIC_ORIGIN = "https://go.gotracking.cc"
