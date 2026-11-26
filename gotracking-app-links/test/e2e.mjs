@@ -70,17 +70,19 @@ r = await req(`/${slug}/cart`, { ua: MAC });
 assert.ok(r.loc.startsWith('https://www.amazon.de/gp/aws/cart/add.html?ASIN.1=B0ABCDEF12&Quantity.1=1&maas='), r.loc);
 
 r = await req(`/${slug}/summer`, { ua: 'facebookexternalhit/1.1' });
-assert.equal(r.status, 200); assert.ok(r.text.includes('og:title'), 'bot preview page');
+assert.equal(r.status, 302); assert.equal(r.loc, dest, 'bots go straight to Amazon');
+r = await req(`/${slug}/summer`, { ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36' });
+assert.equal(r.status, 302); assert.ok(r.loc.startsWith('intent://www.amazon.com/dp/B0ABCDEF12?'), 'Android Chrome gets the intent link directly');
 
 r = await req(`/${slug}/nope`);
 assert.equal(r.status, 404);
 
-// Clicks are counted (bots are not): 4 human clicks so far (3 on summer, 1 on cart)
+// Clicks are counted (bots are not): 5 human clicks so far (4 on summer, 1 on cart)
 await new Promise((s) => setTimeout(s, 500));
 r = await req('/app');
 const linkId = r.text.match(new RegExp(`/${slug}/summer"[\\s\\S]*?/app/links/(\\d+)"`))[1];
 r = await req('/app');
-assert.match(r.text, /<b>4 <span class="muted"[^>]*>of 1,000/, "usage shows 4 of 1,000");
+assert.match(r.text, /<b>5 <span class="muted"[^>]*>of 1,000/, "usage shows 5 of 1,000");
 
 // Over the Free limit links keep working
 const N = 1000;

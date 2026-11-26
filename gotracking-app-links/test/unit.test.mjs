@@ -51,14 +51,16 @@ test('app links carry the full destination', () => {
   const dest = `https://www.amazon.com/dp/B0ABCDEF12?${ATTR}`;
   const l = buildAppLinks(dest);
   assert.equal(l.ios, `com.amazon.mobile.shopping.web://www.amazon.com/dp/B0ABCDEF12?${ATTR}`);
-  assert.ok(l.android.startsWith(`intent://www.amazon.com/dp/B0ABCDEF12?${ATTR}#Intent;scheme=https;package=com.amazon.mShop.android.shopping;`));
+  assert.ok(l.android.startsWith(`intent://www.amazon.com/dp/B0ABCDEF12?${ATTR}#Intent;scheme=com.amazon.mobile.shopping.web;package=com.amazon.mShop.android.shopping;`));
   assert.ok(l.android.includes('S.browser_fallback_url=' + encodeURIComponent(dest)));
   assert.equal(l.web, dest);
 });
 
 test('client detection', () => {
   const ig = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 330.0.0.0';
-  assert.deepEqual(detectClient(ig), { os: 'ios', app: 'instagram', bot: false });
+  assert.deepEqual(detectClient(ig), { os: 'ios', app: 'instagram', bot: false, inApp: true });
+  assert.equal(detectClient('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36').inApp, false);
+  assert.equal(detectClient('Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36').inApp, true);
   const tt = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Mobile Safari/537.36 trill_340 BytedanceWebview/d8a21c6';
   assert.equal(detectClient(tt).app, 'tiktok');
   assert.equal(detectClient(tt).os, 'android');

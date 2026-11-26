@@ -160,7 +160,7 @@ export function buildAppLinks(destUrl) {
     ios: IOS_SCHEME + rest,
     android:
       'intent://' + rest +
-      '#Intent;scheme=https;package=' + ANDROID_PACKAGE +
+      '#Intent;scheme=com.amazon.mobile.shopping.web;package=' + ANDROID_PACKAGE +
       ';S.browser_fallback_url=' + encodeURIComponent(destUrl) + ';end',
     web: destUrl,
   };
@@ -191,7 +191,9 @@ export function detectClient(ua) {
   else if (os === 'ios' && /safari/i.test(s)) app = 'safari';
   else if (/chrome/i.test(s)) app = 'chrome';
   else if (/safari/i.test(s)) app = 'safari';
-  return { os, app, bot };
+  // In-app browsers (social apps, Android WebViews) need the open-app page.
+  const inApp = !['browser', 'chrome', 'edge', 'firefox', 'safari'].includes(app) || (os === 'android' && /; wv\)/.test(s));
+  return { os, app, bot, inApp };
 }
 
 export function slugify(s) {
@@ -569,19 +571,15 @@ async function handleLink(request, env, ctx, slug, code) {
     })());
   }
 
-  if (client.bot) return html(botPage(env, row, dest));
-  if (client.os === 'desktop') {
+  // Bots and ad reviewers see Amazon itself; computers go straight to Amazon.
+  if (client.bot || client.os === 'desktop') {
     return new Response(null, { status: 302, headers: { Location: dest, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
   }
+  // Android Chrome and other real browsers handle the intent link themselves.
+  if (client.os === 'android' && !client.inApp) {
+    return new Response(null, { status: 302, headers: { Location: buildAppLinks(dest).android, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+  }
   return html(openPage(env, dest, client), 200, { 'Referrer-Policy': 'no-referrer' });
-}
-
-function botPage(env, row, dest) {
-  const title = row.label || 'Open in the Amazon app';
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
-<meta property="og:title" content="${esc(title)}"><meta property="og:type" content="website">
-<meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=${esc(dest)}"></head>
-<body><a href="${esc(dest)}">${esc(title)}</a></body></html>`;
 }
 
 // Tries the Amazon app first, then falls back to the same URL in the browser.
@@ -608,7 +606,7 @@ body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;bac
   document.addEventListener('visibilitychange',function(){if(document.hidden)gone();});
   window.addEventListener('pagehide',gone);window.addEventListener('blur',gone);
   try{window.location.href=app;}catch(e){}
-  setTimeout(function(){if(!left&&!document.hidden){window.location.replace(web);}},2200);
+  setTimeout(function(){if(!left&&!document.hidden){window.location.replace(web);}},2500);
 })();
 </script></body></html>`;
 }
