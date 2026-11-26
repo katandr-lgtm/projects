@@ -17,7 +17,7 @@ crons = ["0 9 * * *"]
 [vars]
 BRAND_NAME = "GoTracking"
 PUBLIC_ORIGIN = "https://go.gotracking.cc"
-LEGAL_NAME = "Vertex Digital Forge"
+LEGAL_NAME = "Vertex Digital Forge, LLC"
 SUPPORT_EMAIL = "support@gotracking.cc"
 EMAIL_FROM = "GoTracking <hello@gotracking.cc>"
 OWNER_EMAIL = "vertexdigitalforge@gmail.com"
