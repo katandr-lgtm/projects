@@ -1183,7 +1183,7 @@ async function checkout(request, env, account) {
 async function portal(request, env, account) {
   if (!account.stripe_customer_id) return back('/app/billing', { err: 'No billing account yet.' });
   try {
-    const s = await stripe(env, 'billing_portal/sessions', { customer: account.stripe_customer_id, return_url: `${origin(env, request)}/app/billing` });
+    const s = await stripe(env, 'billing_portal/sessions', { customer: account.stripe_customer_id, return_url: `${origin(env, request)}/app/billing`, configuration: env.STRIPE_PORTAL_CONFIG || undefined });
     return redirect(s.url);
   } catch (e) {
     return back('/app/billing', { err: 'Billing page could not open: ' + e.message });
