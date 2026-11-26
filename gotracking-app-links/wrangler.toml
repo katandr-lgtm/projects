@@ -17,3 +17,4 @@ crons = ["0 9 * * *"]
 [vars]
 BRAND_NAME = "GoTracking"
 PUBLIC_ORIGIN = "https://go.gotracking.cc"
+LEGAL_NAME = "Vertex Digital Forge"
