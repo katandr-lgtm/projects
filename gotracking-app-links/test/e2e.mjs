@@ -47,7 +47,7 @@ assert.ok(r.loc.includes('err='), 'rejects non-Amazon');
 r = await req('/app/links', { method: 'POST', body: { url: 'https://www.amazon.com/dp/B0ABCDEF12', code: 'summer' } });
 assert.ok(r.loc.includes('err='), 'duplicate ending refused');
 
-r = await req('/app');
+r = await req('/app/links');
 assert.ok(r.text.includes(`/${slug}/summer`));
 assert.ok(r.text.includes('Attribution ✓'));
 assert.ok(r.text.includes('No Attribution tag'));
@@ -79,7 +79,7 @@ assert.equal(r.status, 404);
 
 // Clicks are counted (bots are not): 5 human clicks so far (4 on summer, 1 on cart)
 await new Promise((s) => setTimeout(s, 500));
-r = await req('/app');
+r = await req('/app/links');
 const linkId = r.text.match(new RegExp(`/${slug}/summer"[\\s\\S]*?/app/links/(\\d+)"`))[1];
 r = await req('/app');
 assert.match(r.text, /<b>5 <span class="muted"[^>]*>of 1,000/, "usage shows 5 of 1,000");
@@ -98,7 +98,28 @@ assert.ok(r.text.includes('You passed the Free limit'), 'dashboard asks to upgra
 // Stats page
 r = await req(`/app/links/${linkId}`);
 assert.equal(r.status, 200);
-assert.ok(r.text.includes('instagram') && r.text.includes('tiktok'), 'stats by app');
+assert.ok(r.text.includes('Instagram') && r.text.includes('TikTok'), 'stats by app');
+assert.ok(r.text.includes('<svg') && r.text.includes('Download QR code'), 'QR code on link page');
+r = await req(`/app/links/${linkId}/qr.svg`);
+assert.equal(r.status, 200); assert.ok(r.text.startsWith('<svg'), 'QR download');
+
+// Workspace pages
+r = await req('/app');
+assert.ok(r.text.includes('Clicks per day') && r.text.includes('Top links this month'), 'overview');
+for (const p of ['/app/billing', '/app/settings', '/app/help']) {
+  r = await req(p); assert.equal(r.status, 200, p);
+}
+r = await req('/app/links.csv');
+assert.equal(r.status, 200); assert.ok(r.text.startsWith('short_link,') && r.text.includes(`/${slug}/summer`), 'CSV export');
+r = await req('/app/settings/profile', { method: 'POST', body: { name: 'E2E Brand Renamed', email: `${slug}@example.com` } });
+assert.ok(r.loc.includes('ok='), 'profile saved');
+r = await req('/app/settings/password', { method: 'POST', body: { current: 'wrong-pass', password: 'newpassword1' } });
+assert.ok(r.loc.includes('err='), 'wrong current password refused');
+r = await req('/app/settings/password', { method: 'POST', body: { current: 'password123', password: 'newpassword1' } });
+assert.ok(r.loc.includes('ok='), 'password changed');
+r = await req('/app');
+assert.equal(r.status, 200, 'still logged in after password change');
+assert.ok(r.text.includes('E2E Brand Renamed'));
 
 // Edit destination
 r = await req(`/app/links/${linkId}/update`, { method: 'POST', body: { url: `https://www.amazon.com/s?k=garlic+press&${ATTR}`, label: 'Search now' } });
@@ -145,6 +166,20 @@ jar = userJar;
 // Cross-site POST is refused
 r = await req('/app/links', { method: 'POST', body: { url: dest }, headers: { Origin: 'https://evil.example' } });
 assert.equal(r.status, 403);
+
+// Public website
+for (const p of ['/', '/pricing', '/brand-referral-bonus', '/terms', '/privacy']) {
+  r = await req(p); assert.equal(r.status, 200, p);
+}
+r = await req('/');
+assert.ok(r.text.includes('Create free account') || r.text.includes('Open your workspace'), 'home CTA');
+r = await req('/sitemap.xml'); assert.ok(r.text.includes('<urlset'));
+
+// Delete account
+r = await req('/app/settings/delete', { method: 'POST', body: { password: 'newpassword1' } });
+assert.equal(r.status, 303); assert.equal(r.loc, '/?deleted=1');
+r = await req(`/${slug}/summer`, { ua: MAC });
+assert.equal(r.status, 404, 'links gone after delete');
 
 // Logged-out user cannot see the dashboard
 jar = '';

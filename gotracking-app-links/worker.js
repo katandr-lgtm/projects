@@ -10,15 +10,16 @@
 //   /stripe/webhook       Stripe events
 //   /<client>/<code>      client links (the redirect)
 
+import { PLANS, MARKETPLACES } from './config.js';
+import { esc, fmt, appLayout, plainLayout, ICONS, FAVICON_SVG } from './ui.js';
+import qrcode from 'qrcode-generator';
+import { homePage, pricingPage, guidePage, termsPage, privacyPage, sitemapXml } from './site.js';
+
 // ---------------------------------------------------------------------------
 // Settings you may want to change
 // ---------------------------------------------------------------------------
 
-export const PLANS = {
-  free: { key: 'free', name: 'Free', price: 0, clickLimit: 1000, label: '1,000 clicks per month' },
-  // Sold as "unlimited". clickLimit is the fair-use cap: crossing it only emails the owner.
-  pro: { key: 'pro', name: 'Pro', price: 10, clickLimit: 200000, label: 'Unlimited clicks' },
-};
+export { PLANS, MARKETPLACES };
 
 const CONFIG = {
   warnShare: 0.8, // email a Free client at 80% of the monthly clicks
@@ -26,32 +27,6 @@ const CONFIG = {
   resetHours: 2,
   pbkdf2Iterations: 100000, // the Workers runtime maximum
   keepClicksDays: 400,
-};
-
-// Amazon marketplaces the service accepts as destinations.
-export const MARKETPLACES = {
-  'amazon.com': 'United States',
-  'amazon.ca': 'Canada',
-  'amazon.com.mx': 'Mexico',
-  'amazon.com.br': 'Brazil',
-  'amazon.co.uk': 'United Kingdom',
-  'amazon.de': 'Germany',
-  'amazon.fr': 'France',
-  'amazon.it': 'Italy',
-  'amazon.es': 'Spain',
-  'amazon.nl': 'Netherlands',
-  'amazon.se': 'Sweden',
-  'amazon.pl': 'Poland',
-  'amazon.com.be': 'Belgium',
-  'amazon.com.tr': 'Turkey',
-  'amazon.ie': 'Ireland',
-  'amazon.ae': 'United Arab Emirates',
-  'amazon.sa': 'Saudi Arabia',
-  'amazon.eg': 'Egypt',
-  'amazon.in': 'India',
-  'amazon.co.jp': 'Japan',
-  'amazon.sg': 'Singapore',
-  'amazon.com.au': 'Australia',
 };
 
 const SHORT_HOSTS = ['amzn.to', 'amzn.eu', 'amzn.asia', 'a.co'];
@@ -65,7 +40,8 @@ const ANDROID_PACKAGE = 'com.amazon.mShop.android.shopping';
 const RESERVED = new Set([
   'app', 'owner', 'login', 'logout', 'signup', 'forgot', 'reset', 'stripe', 'api', 'static', 'assets',
   'www', 'admin', 'pricing', 'terms', 'privacy', 'help', 'support', 'billing', 'about', 'blog', 'docs',
-  'favicon.ico', 'robots.txt', 'l', 'go', 'link', 'links',
+  'favicon.ico', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'brand-referral-bonus', 'features', 'contact',
+  'l', 'go', 'link', 'links',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -214,9 +190,7 @@ export function validCode(s) {
 
 const enc = new TextEncoder();
 
-export function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
+export { esc };
 
 function jsString(s) {
   return JSON.stringify(String(s)).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
@@ -291,9 +265,6 @@ function now() {
   return Date.now();
 }
 
-function fmt(n) {
-  return Number(n || 0).toLocaleString('en-US');
-}
 
 function fmtDate(ms) {
   return new Date(Number(ms)).toISOString().slice(0, 10);
@@ -615,48 +586,12 @@ body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;bac
 // Page layout
 // ---------------------------------------------------------------------------
 
-const CSS = `
-:root{--bg:#f7f7f5;--card:#fff;--ink:#16181d;--muted:#5e6470;--line:#e4e4e0;--accent:#ff9900;--accent-ink:#16181d;--good:#18794e;--warn:#b25000;--bad:#c62828;--soft:#fff4e0}
-@media (prefers-color-scheme:dark){:root{--bg:#121316;--card:#1b1d21;--ink:#ecedef;--muted:#9aa0aa;--line:#2c2f35;--soft:#2b2214;--good:#4cc38a;--warn:#ffb347;--bad:#ff6b6b}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-a{color:inherit}header.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
-.logo{font-weight:700;text-decoration:none;font-size:17px}.logo span{color:var(--accent)}nav a{margin-left:14px;text-decoration:none;color:var(--muted)}nav a:hover{color:var(--ink)}
-main{max-width:1040px;margin:0 auto;padding:24px 16px 60px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:18px}
-h1{font-size:26px;margin:0 0 8px}h2{font-size:18px;margin:0 0 12px}h3{font-size:15px;margin:0 0 8px}.muted{color:var(--muted)}.small{font-size:13px}
-label{display:block;font-weight:600;font-size:14px;margin:12px 0 4px}input,select,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
-.btn{display:inline-block;border:0;border-radius:8px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;background:var(--accent);color:var(--accent-ink)}
-.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}.btn.small{padding:6px 10px;font-size:13px}.btn.danger{background:transparent;border:1px solid var(--line);color:var(--bad)}
-.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}.row>*{flex:1 1 200px}.inline{display:inline}
-table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600;font-size:13px}
-.scroll{overflow-x:auto}.badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;font-weight:600;background:var(--bg);border:1px solid var(--line)}
-.ok{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}.note{background:var(--soft);border-radius:8px;padding:10px 12px;margin:10px 0}
-.bar{height:10px;background:var(--bg);border:1px solid var(--line);border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
-.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;word-break:break-all}.trunc{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.stat b{display:block;font-size:24px}
-.chart{display:flex;align-items:flex-end;gap:3px;height:120px}.chart div{flex:1;background:var(--accent);border-radius:3px 3px 0 0;min-height:1px}
-.flash{padding:10px 14px;border-radius:8px;margin-bottom:16px;background:var(--soft)}.flash.err{color:var(--bad)}
-footer{max-width:1040px;margin:0 auto;padding:20px 16px 40px;color:var(--muted);font-size:13px}footer a{margin-right:14px}
-.hero{padding:40px 0 20px}.hero h1{font-size:36px;line-height:1.15;max-width:720px}.hero p{font-size:18px;max-width:640px;color:var(--muted)}
-.price{font-size:34px;font-weight:700}.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.plans ul{padding-left:18px}
-.steps{counter-reset:s;list-style:none;padding:0}.steps li{counter-increment:s;margin:10px 0;padding-left:36px;position:relative}.steps li:before{content:counter(s);position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-weight:700;text-align:center;line-height:26px}
-@media (max-width:640px){.hero h1{font-size:28px}nav a{margin-left:10px}.trunc{max-width:160px}}
-`;
-
-function layout(env, title, body, { nav = '' } = {}) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} | ${esc(brand(env))}</title><style>${CSS}</style></head><body>
-<header class="top"><a class="logo" href="/">${esc(brand(env))}<span>.</span></a><nav>${nav}</nav></header>
-<main>${body}</main>
-<footer>${env.TERMS_URL ? `<a href="${esc(env.TERMS_URL)}">Terms</a>` : ''}${env.PRIVACY_URL ? `<a href="${esc(env.PRIVACY_URL)}">Privacy</a>` : ''}${env.SUPPORT_EMAIL ? `<a href="mailto:${esc(env.SUPPORT_EMAIL)}">${esc(env.SUPPORT_EMAIL)}</a>` : ''}
-<div style="margin-top:8px">${esc(brand(env))} is not affiliated with Amazon. Amazon and the Amazon logo are trademarks of Amazon.com, Inc. or its affiliates.</div></footer>
-<script>document.addEventListener('click',function(e){var b=e.target.closest('[data-copy]');if(!b)return;navigator.clipboard.writeText(b.getAttribute('data-copy')).then(function(){var t=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=t},1200)})});
-document.addEventListener('submit',function(e){var m=e.target.getAttribute('data-confirm');if(m&&!confirm(m))e.preventDefault();});</script>
-</body></html>`;
+function layout(env, title, body, opts = {}) {
+  return plainLayout(env, title, body, opts);
 }
 
 function messagePage(env, title, text) {
-  return layout(env, title, `<div class="card" style="max-width:520px;margin:40px auto;text-align:center"><h1>${esc(title)}</h1><p class="muted">${esc(text)}</p></div>`);
+  return layout(env, title, `<div class="card center"><h1>${esc(title)}</h1><p class="muted">${esc(text)}</p><p><a class="btn ghost" href="/">Go to the home page</a></p></div>`);
 }
 
 function flash(url) {
@@ -672,81 +607,56 @@ function back(path, params) {
   return redirect(path + (q ? '?' + q : ''));
 }
 
-const guestNav = '<a href="/#pricing">Pricing</a><a href="/login">Log in</a><a href="/signup">Start free</a>';
-const userNav = '<a href="/app">Links</a><form class="inline" method="post" action="/logout"><button class="btn ghost small" style="margin-left:14px">Log out</button></form>';
+const guestNav = '<a class="login" href="/login">Log in</a><a class="btn" href="/signup">Start free</a>';
 
 // ---------------------------------------------------------------------------
-// Public pages
+// Sign up, log in, password reset
 // ---------------------------------------------------------------------------
-
-function landing(env) {
-  const b = esc(brand(env));
-  const body = `
-<section class="hero">
-  <h1>Deep links that open the Amazon app and keep your Brand Referral Bonus</h1>
-  <p>Ads and posts on Instagram, TikTok and Facebook open Amazon inside the app's browser, where shoppers are logged out and rarely buy. ${b} links open the Amazon app instead, with your Amazon Attribution tags intact, so the sale counts toward your 10% bonus.</p>
-  <p><a class="btn" href="/signup">Start free</a> <a class="btn ghost" href="#how">How it works</a></p>
-</section>
-<section id="how" class="card"><h2>How it works</h2><ol class="steps">
-  <li><b>Paste your Amazon Attribution link</b> for a product, your Brand Store, a search or an add-to-cart page, on any Amazon marketplace.</li>
-  <li><b>Get a short link</b> like <span class="mono">${esc((env.PUBLIC_ORIGIN || 'https://go.example.com').replace(/^https?:\/\//, ''))}/yourbrand/summer</span>.</li>
-  <li><b>Use it in ads, bios, stories, emails and influencer posts.</b> On phones it opens the Amazon app, on computers the Amazon website. Every Attribution parameter is passed through.</li>
-</ol></section>
-<section class="grid">
-  <div class="card"><h3>Built for the Brand Referral Bonus</h3><p class="muted">Every <span class="mono">maas</span>, <span class="mono">aa_campaignid</span>, <span class="mono">aa_adgroupid</span>, <span class="mono">aa_creativeid</span> and <span class="mono">ref_</span> parameter reaches Amazon untouched. The dashboard warns you when a link has no Attribution tag.</p></div>
-  <div class="card"><h3>Any destination</h3><p class="muted">Product pages, Brand Store pages, search results and add-to-cart links. US, UK, EU, Canada, Mexico, Japan, India, Australia and more marketplaces.</p></div>
-  <div class="card"><h3>Click stats</h3><p class="muted">See clicks by day, by app (Instagram, TikTok, Facebook...), by device and by country, next to your Amazon Attribution reports.</p></div>
-  <div class="card"><h3>Simple pricing</h3><p class="muted">Free forever up to ${fmt(PLANS.free.clickLimit)} clicks per month. Unlimited clicks for $${PLANS.pro.price} per month. Unlimited links on both.</p></div>
-</section>
-<section id="pricing" class="card"><h2>Pricing</h2><div class="plans">
-  <div class="card"><h3>Free</h3><div class="price">$0</div><p class="muted">forever</p><ul><li>Unlimited links</li><li>${fmt(PLANS.free.clickLimit)} clicks per month</li><li>App opening on iOS and Android</li><li>Attribution tags kept</li><li>Click stats</li></ul><a class="btn ghost" href="/signup">Start free</a></div>
-  <div class="card" style="border-color:var(--accent)"><h3>Pro</h3><div class="price">$${PLANS.pro.price}<span class="muted" style="font-size:16px;font-weight:400"> / month</span></div><p class="muted">cancel any time</p><ul><li>Everything in Free</li><li><b>Unlimited clicks</b></li><li>Priority email support</li></ul><a class="btn" href="/signup?plan=pro">Start with Pro</a></div>
-</div><p class="small muted">Over ${fmt(PLANS.free.clickLimit)} clicks on Free? Your links keep working; we email you to upgrade. Pro is subject to fair use.</p></section>
-<section class="card"><h2>Questions</h2>
-  <h3>Does this replace Amazon Attribution?</h3><p class="muted">No. You still create the Attribution tag in Amazon Ads. ${b} makes the tagged link open the Amazon app, and passes the tag through so Amazon can credit the sale.</p>
-  <h3>What if the shopper does not have the Amazon app?</h3><p class="muted">The same link opens in their browser, with the same tags.</p>
-  <h3>Can I change where a link goes?</h3><p class="muted">Yes. Edit the destination at any time; the short link stays the same.</p>
-</section>`;
-  return layout(env, 'Amazon app deep links for sellers', body, { nav: guestNav });
-}
 
 function signupPage(env, url, values = {}) {
-  const body = `<div class="card" style="max-width:460px;margin:20px auto">
-<h1>Create your free account</h1><p class="muted">Free forever up to ${fmt(PLANS.free.clickLimit)} clicks per month. No card needed.</p>${flash(url)}
+  const host = esc(origin(env, { url: url.toString() }).replace(/^https?:\/\//, ''));
+  const pro = (url.searchParams.get('plan') || values.plan) === 'pro';
+  const body = `<div class="card">
+<h1>Create your account</h1><p class="muted">${pro ? `You chose Pro. Create your account first, then pay $${PLANS.pro.price} per month.` : `Free forever up to ${fmt(PLANS.free.clickLimit)} clicks per month. No card needed.`}</p>${flash(url)}
 <form method="post" action="/signup">
-<label>Brand or workspace name</label><input name="name" required maxlength="60" value="${esc(values.name || '')}" placeholder="Acme Kitchen">
-<label>Link name (appears in every link)</label><input name="slug" maxlength="30" value="${esc(values.slug || '')}" placeholder="acme" pattern="[a-z0-9-]{3,30}">
-<p class="small muted">Lowercase letters, numbers and dashes. Your links will look like ${esc(origin(env, { url: url.toString() }))}/<b>acme</b>/abc123</p>
-<label>Email</label><input name="email" type="email" required value="${esc(values.email || '')}">
-<label>Password</label><input name="password" type="password" required minlength="8">
-<input type="hidden" name="plan" value="${esc(url.searchParams.get('plan') || values.plan || '')}">
-<p><button class="btn" style="width:100%">Create account</button></p></form>
-<p class="small muted">Already have an account? <a href="/login">Log in</a></p></div>`;
-  return layout(env, 'Sign up', body, { nav: guestNav });
+<label for="name">Brand name</label><input id="name" name="name" required maxlength="60" value="${esc(values.name || '')}" placeholder="Acme Kitchen" autocomplete="organization">
+<label for="slug">Your link name</label><input id="slug" name="slug" maxlength="30" value="${esc(values.slug || '')}" placeholder="acme" pattern="[a-z0-9-]{3,30}" autocapitalize="none">
+<p class="small muted" style="margin-top:6px">Lowercase letters, numbers and dashes. Your links will look like ${host}/<b id="slugv">${esc(values.slug || 'acme')}</b>/summer</p>
+<label for="email">Work email</label><input id="email" name="email" type="email" required value="${esc(values.email || '')}" autocomplete="email">
+<label for="password">Password</label><input id="password" name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters">
+<input type="hidden" name="plan" value="${pro ? 'pro' : ''}">
+<p style="margin-top:20px"><button class="btn lg block">Create account</button></p>
+<p class="small muted center">By creating an account you agree to the <a href="${esc(env.TERMS_URL || '/terms')}">Terms of Service</a> and <a href="${esc(env.PRIVACY_URL || '/privacy')}">Privacy Policy</a>.</p></form>
+<p class="small center" style="margin:0">Already have an account? <a href="/login"><b>Log in</b></a></p></div>
+<script>(function(){var n=document.getElementById('name'),s=document.getElementById('slug'),v=document.getElementById('slugv'),touched=${values.slug ? 'true' : 'false'};
+function sl(x){return x.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,30)}
+n.addEventListener('input',function(){if(!touched){s.value=sl(n.value);v.textContent=s.value||'acme'}});
+s.addEventListener('input',function(){touched=true;v.textContent=s.value||'acme'});})();</script>`;
+  return layout(env, 'Create your account', body, { nav: '<a class="login" href="/login">Log in</a>' });
 }
 
 function loginPage(env, url) {
-  const body = `<div class="card" style="max-width:420px;margin:20px auto"><h1>Log in</h1>${flash(url)}
-<form method="post" action="/login"><label>Email</label><input name="email" type="email" required>
-<label>Password</label><input name="password" type="password" required>
-<p><button class="btn" style="width:100%">Log in</button></p></form>
-<p class="small"><a href="/forgot">Forgot your password?</a> &nbsp; <a href="/signup">Create an account</a></p></div>`;
-  return layout(env, 'Log in', body, { nav: guestNav });
+  const body = `<div class="card"><h1>Welcome back</h1><p class="muted">Log in to your workspace.</p>${flash(url)}
+<form method="post" action="/login"><label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="email">
+<label for="password">Password</label><input id="password" name="password" type="password" required autocomplete="current-password">
+<p style="margin-top:20px"><button class="btn lg block">Log in</button></p></form>
+<p class="small center" style="margin:0"><a href="/forgot">Forgot your password?</a> &nbsp;·&nbsp; <a href="/signup"><b>Create an account</b></a></p></div>`;
+  return layout(env, 'Log in', body, { nav: '<a class="btn" href="/signup">Start free</a>' });
 }
 
 function forgotPage(env, url) {
-  const body = `<div class="card" style="max-width:420px;margin:20px auto"><h1>Reset your password</h1>${flash(url)}
-<form method="post" action="/forgot"><label>Email</label><input name="email" type="email" required>
-<p><button class="btn" style="width:100%">Send reset link</button></p></form></div>`;
+  const body = `<div class="card"><h1>Reset your password</h1><p class="muted">We will email you a link to choose a new password.</p>${flash(url)}
+<form method="post" action="/forgot"><label for="email">Email</label><input id="email" name="email" type="email" required>
+<p style="margin-top:20px"><button class="btn lg block">Send reset link</button></p></form><p class="small center" style="margin:0"><a href="/login">Back to log in</a></p></div>`;
   return layout(env, 'Reset password', body, { nav: guestNav });
 }
 
 function resetPage(env, url) {
   const token = url.searchParams.get('token') || '';
-  const body = `<div class="card" style="max-width:420px;margin:20px auto"><h1>Choose a new password</h1>${flash(url)}
+  const body = `<div class="card"><h1>Choose a new password</h1>${flash(url)}
 <form method="post" action="/reset"><input type="hidden" name="token" value="${esc(token)}">
-<label>New password</label><input name="password" type="password" required minlength="8">
-<p><button class="btn" style="width:100%">Save password</button></p></form></div>`;
+<label for="password">New password</label><input id="password" name="password" type="password" required minlength="8" autocomplete="new-password">
+<p style="margin-top:20px"><button class="btn lg block">Save password</button></p></form></div>`;
   return layout(env, 'New password', body, { nav: guestNav });
 }
 
@@ -775,7 +685,7 @@ async function handleSignup(request, env, url) {
     `<p>Hi ${esc(name)},</p><p>Your account is ready. Create your first link in the dashboard: paste your Amazon Attribution link and share the short link in your ads and posts.</p><p><a href="${base}/app">Open your dashboard</a></p><p>Your links look like ${esc(base)}/${esc(slug)}/abc123. The Free plan includes ${fmt(PLANS.free.clickLimit)} clicks per month.</p>`);
   if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `New signup: ${slug}`, `<p>${esc(name)} (${esc(email)}) signed up.</p>`);
 
-  const next = f.plan === 'pro' ? '/app?upgrade=1' : '/app?ok=' + encodeURIComponent('Welcome! Create your first link below.');
+  const next = f.plan === 'pro' ? '/app/billing?upgrade=1' : '/app?ok=' + encodeURIComponent('Welcome! Your workspace is ready. Start by creating your first link.');
   return redirect(next, { 'Set-Cookie': await makeSession(env, r) });
 }
 
@@ -852,28 +762,116 @@ async function parseDestination(input, asCart) {
 
 const KIND_LABEL = { product: 'Product', store: 'Brand Store', search: 'Search', cart: 'Add to cart', page: 'Page' };
 
+function hasTag(destUrl) {
+  try { return parseAmazonUrl(destUrl).hasAttribution; } catch { return false; }
+}
+
 function attributionBadge(destUrl) {
-  try {
-    const p = parseAmazonUrl(destUrl);
-    return p.hasAttribution
-      ? '<span class="badge ok" title="Amazon Attribution tag found">Attribution ✓</span>'
-      : '<span class="badge warn" title="No maas or aa_ parameters: sales from this link will not count toward the Brand Referral Bonus">No Attribution tag</span>';
-  } catch { return ''; }
+  return hasTag(destUrl)
+    ? '<span class="badge ok" title="Amazon Attribution tag found">Attribution ✓</span>'
+    : '<span class="badge warn" title="No maas or aa_ parameters: sales from this link will not count toward the Brand Referral Bonus">No Attribution tag</span>';
+}
+
+export function qrSvg(text) {
+  const q = qrcode(0, 'M');
+  q.addData(text);
+  q.make();
+  return q.createSvgTag({ cellSize: 6, margin: 3, scalable: true });
 }
 
 function usageBlock(account, clicks) {
   const plan = PLANS[account.plan] || PLANS.free;
   if (plan.key === 'pro') {
-    return `<div class="stat"><span class="muted small">Clicks this month</span><b>${fmt(clicks)}</b><span class="small muted">Pro plan, unlimited clicks</span></div>`;
+    return `<div class="stat"><span class="k">Clicks this month</span><b>${fmt(clicks)}</b><span class="small muted">Pro plan, unlimited clicks</span></div>`;
   }
   const pct = Math.min(100, Math.round((clicks / plan.clickLimit) * 100));
   const over = clicks >= plan.clickLimit;
-  return `<div class="stat"><span class="muted small">Clicks this month</span><b>${fmt(clicks)} <span class="muted" style="font-size:15px;font-weight:400">of ${fmt(plan.clickLimit)}</span></b>
-<div class="bar"><i style="width:${pct}%"></i></div>
-<p class="small ${over ? 'warn' : 'muted'}">${over ? 'You passed the Free limit. Your links keep working, please upgrade to Pro.' : 'Free plan. Clicks reset on the 1st of each month.'}</p></div>`;
+  return `<div class="stat"><span class="k">Clicks this month</span><b>${fmt(clicks)} <span class="muted" style="font-size:15px;font-weight:400">of ${fmt(plan.clickLimit)}</span></b>
+<div class="bar" style="margin:8px 0"><i style="width:${pct}%"></i></div>
+<span class="small ${over ? 'warn' : 'muted'}">${over ? 'You passed the Free limit. Your links keep working. <a href="/app/billing">Upgrade to Pro</a>' : 'Free plan. Resets on the 1st of each month.'}</span></div>`;
 }
 
-async function dashboard(env, request, url, account) {
+function dayChart(rows) {
+  const dayMap = new Map((rows || []).map((r) => [r.d, r.n]));
+  const today = Math.floor(now() / 86400000);
+  const days = [];
+  for (let d = today - 29; d <= today; d++) days.push({ d, n: dayMap.get(d) || 0 });
+  const max = Math.max(1, ...days.map((x) => x.n));
+  const total = days.reduce((s, x) => s + x.n, 0);
+  const svg = `<div class="chart">${days.map((x) => `<div title="${fmtDate(x.d * 86400000)}: ${x.n} clicks" style="height:${Math.round((x.n / max) * 100)}%"></div>`).join('')}</div>
+<div class="row small muted" style="justify-content:space-between;margin-top:6px"><span style="flex:0 0 auto">${fmtDate((today - 29) * 86400000)}</span><span style="flex:0 0 auto">today</span></div>`;
+  return { svg, total };
+}
+
+const APP_NAMES = { instagram: 'Instagram', threads: 'Threads', facebook: 'Facebook', messenger: 'Messenger', tiktok: 'TikTok', snapchat: 'Snapchat', pinterest: 'Pinterest', linkedin: 'LinkedIn', x: 'X', telegram: 'Telegram', whatsapp: 'WhatsApp', google: 'Google app', youtube: 'YouTube', chrome: 'Chrome', edge: 'Edge', firefox: 'Firefox', safari: 'Safari', browser: 'Other browser' };
+const OS_NAMES = { ios: 'iPhone and iPad', android: 'Android', desktop: 'Computer' };
+
+function breakdown(res, title, names = {}) {
+  const rows = res.results || [];
+  const total = rows.reduce((s, r) => s + r.n, 0) || 1;
+  return `<div class="card"><h3>${title}</h3>${rows.length ? `<table>${rows.map((r) => `<tr><td>${esc(names[r.k] || r.k || 'Unknown')}<div class="bar" style="height:6px;margin-top:6px"><i style="width:${Math.round((r.n / total) * 100)}%"></i></div></td><td style="text-align:right;width:70px">${fmt(r.n)}</td></tr>`).join('')}</table>` : '<p class="small muted">No clicks yet.</p>'}</div>`;
+}
+
+function billingConfigured(env) {
+  return Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_PRICE_PRO);
+}
+
+function page(env, account, active, title, body) {
+  return appLayout(env, { title, active, account, body, plans: PLANS });
+}
+
+async function overviewPage(env, request, url, account) {
+  const base = origin(env, request);
+  const month = monthKey();
+  const since = now() - 30 * 86400000;
+  const q = (col) => env.DB.prepare(`SELECT ${col} AS k, COUNT(*) AS n FROM clicks WHERE account_id = ? AND ts >= ? GROUP BY ${col} ORDER BY n DESC LIMIT 8`).bind(account.id, since).all();
+  const [clicks, linksRes, daily, byApp, byOs, byCountry] = await Promise.all([
+    monthClicks(env, account.id),
+    env.DB.prepare(`SELECT l.id, l.code, l.label, l.dest_url, l.disabled, COALESCE(u.clicks, 0) AS month_clicks FROM links l
+      LEFT JOIN link_usage u ON u.link_id = l.id AND u.month = ? WHERE l.account_id = ? ORDER BY month_clicks DESC, l.id DESC LIMIT 1000`).bind(month, account.id).all(),
+    env.DB.prepare('SELECT CAST((ts / 86400000) AS INTEGER) AS d, COUNT(*) AS n FROM clicks WHERE account_id = ? AND ts >= ? GROUP BY d').bind(account.id, since).all(),
+    q('app'), q('os'), q('country'),
+  ]);
+  const links = linksRes.results || [];
+  const active = links.filter((l) => !l.disabled).length;
+  const tagged = links.filter((l) => hasTag(l.dest_url)).length;
+  const chart = dayChart(daily.results);
+
+  const steps = [
+    [true, 'Create your account', 'Done. Welcome!'],
+    [links.length > 0, 'Create your first link', 'Paste a product, Brand Store or search link from Amazon. <a href="/app/links#new">Create a link</a>'],
+    [tagged > 0, 'Add an Amazon Attribution tag', 'Use the click-through URL from Amazon Attribution so sales count toward the Brand Referral Bonus. <a href="/app/help#attribution">How to get it</a>'],
+    [chart.total > 0, 'Test it on your phone', 'Send the link to yourself in Instagram or WhatsApp and tap it. The Amazon app should open.'],
+  ];
+  const doneAll = steps.every((s) => s[0]);
+  const todo = doneAll ? '' : `<div class="card"><h2>Get started</h2><p class="muted small">${steps.filter((s) => s[0]).length} of ${steps.length} done</p><ul class="todo">${steps.map(([d, t, h]) => `<li class="${d ? 'done' : ''}"><span class="dot">${d ? ICONS.check : ''}</span><div><b>${t}</b><div class="small muted">${h}</div></div></li>`).join('')}</ul></div>`;
+
+  const upgradeNote = url.searchParams.get('upgrade') && account.plan !== 'pro' && billingConfigured(env)
+    ? `<div class="note">You chose Pro. <form class="inline" method="post" action="/app/billing/checkout"><button class="btn small">Continue to payment</button></form></div>` : '';
+
+  const top = links.slice(0, 5).map((l) => {
+    const short = `${base}/${account.slug}/${l.code}`;
+    return `<tr><td><a href="/app/links/${l.id}" class="mono" style="text-decoration:none"><b>/${esc(l.code)}</b></a>${l.label ? `<div class="small muted">${esc(l.label)}</div>` : ''}</td><td style="text-align:right"><b>${fmt(l.month_clicks)}</b></td><td style="text-align:right;width:80px"><button class="btn ghost small" data-copy="${esc(short)}">Copy</button></td></tr>`;
+  }).join('');
+
+  const body = `${flash(url)}${upgradeNote}
+<div class="ph"><div><h1>Hi, ${esc(account.name)}</h1><p class="muted">Here is how your links did in the last 30 days.</p></div><a class="btn" href="/app/links#new">Create link</a></div>
+${todo}
+<div class="grid" style="margin-bottom:18px">
+<div class="card">${usageBlock(account, clicks)}</div>
+<div class="card stat"><span class="k">Clicks, last 30 days</span><b>${fmt(chart.total)}</b><span class="small muted">People, not bots</span></div>
+<div class="card stat"><span class="k">Active links</span><b>${fmt(active)}</b><span class="small muted">${fmt(links.length)} in total</span></div>
+<div class="card stat"><span class="k">Links with Attribution tag</span><b class="${links.length && tagged < links.length ? 'warn' : ''}">${fmt(tagged)} <span class="muted" style="font-size:15px;font-weight:400">of ${fmt(links.length)}</span></b><span class="small muted">${links.length && tagged < links.length ? 'Some links will not earn the bonus' : 'Needed for the Brand Referral Bonus'}</span></div>
+</div>
+<div class="card"><h2>Clicks per day</h2>${chart.svg}</div>
+<div class="grid">
+<div class="card"><h3>Top links this month</h3>${top ? `<table>${top}</table><p class="small" style="margin:10px 0 0"><a href="/app/links">All links</a></p>` : '<p class="small muted">No links yet. <a href="/app/links#new">Create your first link</a></p>'}</div>
+${breakdown(byApp, 'By app', APP_NAMES)}${breakdown(byOs, 'By device', OS_NAMES)}${breakdown(byCountry, 'By country')}
+</div>`;
+  return page(env, account, 'overview', 'Overview', body);
+}
+
+async function linksPage(env, request, url, account) {
   const base = origin(env, request);
   const month = monthKey();
   const [clicks, linksRes, totalsRes] = await Promise.all([
@@ -886,38 +884,41 @@ async function dashboard(env, request, url, account) {
   ]);
   const totals = new Map((totalsRes.results || []).map((r) => [r.link_id, r.total]));
   const links = linksRes.results || [];
-  const isPro = account.plan === 'pro';
-  const billingConfigured = Boolean(env.STRIPE_SECRET_KEY && env.STRIPE_PRICE_PRO);
 
-  const planCard = isPro
-    ? `<span class="badge">Pro plan</span>${account.sub_status && account.sub_status !== 'active' ? ` <span class="badge warn">${esc(account.sub_status)}</span>` : ''}
-       ${account.stripe_customer_id ? `<form class="inline" method="post" action="/app/billing/portal"><button class="btn ghost small" style="margin-left:8px">Manage billing</button></form>` : ''}`
-    : `<span class="badge">Free plan</span> ${billingConfigured ? `<form class="inline" method="post" action="/app/billing/checkout"><button class="btn small" style="margin-left:8px">Upgrade to Pro, $${PLANS.pro.price}/month</button></form>` : ''}`;
-
-  const upgradeNote = url.searchParams.get('upgrade') && !isPro && billingConfigured
-    ? `<div class="note">You chose Pro. <form class="inline" method="post" action="/app/billing/checkout"><button class="btn small">Continue to payment</button></form></div>` : '';
+  const newId = Number(url.searchParams.get('new') || 0);
+  const fresh = newId ? links.find((l) => l.id === newId) : null;
+  const freshCard = fresh ? (() => {
+    const short = `${base}/${account.slug}/${fresh.code}`;
+    return `<div class="card newlink"><div class="row" style="align-items:center"><div style="flex:3 1 300px"><span class="k small muted">Your new link is ready</span>
+<div class="mono" style="font-size:18px;margin:4px 0 10px"><b>${esc(short.replace(/^https?:\/\//, ''))}</b></div>
+<button class="btn" data-copy="${esc(short)}">Copy link</button> <a class="btn ghost" href="/app/links/${fresh.id}">QR code and stats</a></div>
+<div style="flex:0 0 auto" class="qr">${qrSvg(short).replace('<svg ', '<svg width="110" height="110" ')}</div></div></div>`;
+  })() : '';
 
   const rows = links.map((l) => {
     const short = `${base}/${account.slug}/${l.code}`;
-    return `<tr${l.disabled ? ' style="opacity:.55"' : ''}>
-<td><div class="mono">${esc(short.replace(/^https?:\/\//, ''))}</div><button class="btn ghost small" data-copy="${esc(short)}">Copy</button>${l.label ? `<div class="small muted">${esc(l.label)}</div>` : ''}</td>
+    const search = `${l.code} ${l.label || ''} ${l.dest_url}`.toLowerCase();
+    return `<tr data-q="${esc(search)}"${l.disabled ? ' style="opacity:.55"' : ''}>
+<td><a href="/app/links/${l.id}" class="mono" style="text-decoration:none"><b>${esc(short.replace(/^https?:\/\//, ''))}</b></a>${l.label ? `<div class="small muted">${esc(l.label)}</div>` : ''}<div style="margin-top:6px"><button class="btn ghost small" data-copy="${esc(short)}">Copy</button></div></td>
 <td><span class="badge">${esc(KIND_LABEL[l.kind] || l.kind)}</span> <span class="small muted">${esc(l.market)}</span><div class="trunc small muted" title="${esc(l.dest_url)}">${esc(l.dest_url)}</div>${attributionBadge(l.dest_url)}${l.disabled ? ' <span class="badge bad">Off</span>' : ''}</td>
 <td><b>${fmt(l.month_clicks)}</b><div class="small muted">${fmt(totals.get(l.id) || 0)} total</div></td>
-<td><a class="btn ghost small" href="/app/links/${l.id}">Stats and edit</a></td></tr>`;
+<td style="text-align:right"><a class="btn ghost small" href="/app/links/${l.id}">Stats and edit</a></td></tr>`;
   }).join('');
 
-  const body = `${flash(url)}${upgradeNote}
-<div class="card"><div class="row" style="align-items:center"><div><h1>${esc(account.name)}</h1><div>${planCard}</div></div><div>${usageBlock(account, clicks)}</div></div></div>
-<div class="card"><h2>Create a link</h2>
+  const body = `${flash(url)}${freshCard}
+<div class="ph"><div><h1>Links</h1><p class="muted">${fmt(links.length)} links · ${fmt(clicks)} clicks this month</p></div>${links.length ? '<a class="btn ghost" href="/app/links.csv">Export CSV</a>' : ''}</div>
+<div class="card" id="new"><h2>Create a link</h2>
 <form method="post" action="/app/links">
-<label>Amazon link</label><input name="url" required placeholder="Paste your Amazon Attribution link, for example https://www.amazon.com/dp/B0XXXXXXXX?maas=...&amp;ref_=aa_maas">
-<p class="small muted">Product, Brand Store, search or cart link from any Amazon marketplace. Paste the full link from Amazon Attribution so the sale counts toward your Brand Referral Bonus.</p>
-<div class="row"><div><label>Name (optional, only you see it)</label><input name="label" maxlength="80" placeholder="TikTok ads, summer sale"></div>
-<div><label>Custom ending (optional)</label><input name="code" maxlength="40" placeholder="summer" pattern="[A-Za-z0-9_-]{2,40}"></div></div>
-<label style="font-weight:400"><input type="checkbox" name="cart" value="1" style="width:auto"> Open as add to cart (product links only)</label>
-<p><button class="btn">Create link</button></p></form></div>
-<div class="card"><h2>Your links</h2>${links.length ? `<div class="scroll"><table><tr><th>Short link</th><th>Goes to</th><th>Clicks this month</th><th></th></tr>${rows}</table></div>` : '<p class="muted">No links yet.</p>'}</div>`;
-  return layout(env, 'Your links', body, { nav: userNav });
+<label for="url">Amazon link</label><input id="url" name="url" required placeholder="https://www.amazon.com/dp/B0XXXXXXXX?maas=...&amp;ref_=aa_maas">
+<p class="small muted" style="margin-top:6px">Product, Brand Store, search or cart link from any Amazon marketplace. Paste the full click-through URL from Amazon Attribution so sales count toward your Brand Referral Bonus.</p>
+<div class="row"><div><label for="label">Name (only you see it)</label><input id="label" name="label" maxlength="80" placeholder="TikTok ads, summer sale"></div>
+<div><label for="code">Custom ending (optional)</label><input id="code" name="code" maxlength="40" placeholder="summer" pattern="[A-Za-z0-9_-]{2,40}"></div></div>
+<label style="font-weight:400;display:flex;align-items:center"><input type="checkbox" name="cart" value="1"> Open as add to cart (product links only)</label>
+<p style="margin:16px 0 0"><button class="btn">Create link</button></p></form></div>
+<div class="card"><div class="row" style="align-items:center;margin-bottom:8px"><h2 style="margin:0">Your links</h2>${links.length > 5 ? '<div style="flex:0 1 280px"><input id="filter" placeholder="Search links"></div>' : ''}</div>
+${links.length ? `<div class="scroll"><table id="links"><tr><th>Short link</th><th>Goes to</th><th>Clicks this month</th><th></th></tr>${rows}</table></div>` : '<p class="muted">No links yet. Create your first one above.</p>'}</div>
+<script>(function(){var f=document.getElementById('filter');if(!f)return;f.addEventListener('input',function(){var v=f.value.toLowerCase();document.querySelectorAll('#links tr[data-q]').forEach(function(r){r.style.display=r.getAttribute('data-q').indexOf(v)>=0?'':'none'})})})();</script>`;
+  return page(env, account, 'links', 'Links', body);
 }
 
 async function createLink(request, env, account) {
@@ -926,76 +927,216 @@ async function createLink(request, env, account) {
   try {
     parsed = await parseDestination(f.url, f.cart === '1');
   } catch (e) {
-    return back('/app', { err: e.message });
+    return back('/app/links', { err: e.message });
   }
   const label = String(f.label || '').trim().slice(0, 80) || null;
   let code = String(f.code || '').trim();
-  if (code && !validCode(code)) return back('/app', { err: 'The custom ending can use letters, numbers, dashes and underscores (2 to 40).' });
+  if (code && !validCode(code)) return back('/app/links', { err: 'The custom ending can use letters, numbers, dashes and underscores (2 to 40).' });
   if (code) {
     const exists = await env.DB.prepare('SELECT id FROM links WHERE account_id = ? AND code = ?').bind(account.id, code).first();
-    if (exists) return back('/app', { err: `You already have a link ending with "${code}".` });
+    if (exists) return back('/app/links', { err: `You already have a link ending with "${code}".` });
   }
   for (let i = 0; i < 5; i++) {
     const c = code || randomString(6);
     try {
-      await env.DB.prepare('INSERT INTO links (account_id, code, dest_url, kind, market, label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(account.id, c, parsed.url, parsed.kind, parsed.market, label, now()).run();
+      const r = await env.DB.prepare('INSERT INTO links (account_id, code, dest_url, kind, market, label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id')
+        .bind(account.id, c, parsed.url, parsed.kind, parsed.market, label, now()).first();
       const msg = parsed.hasAttribution ? 'Link created.' : 'Link created. Note: it has no Amazon Attribution tag, so sales will not count toward the Brand Referral Bonus.';
-      return back('/app', { ok: msg });
+      return back('/app/links', { ok: msg, new: r.id });
     } catch (e) {
-      if (code) return back('/app', { err: 'This ending is taken.' });
+      if (code) return back('/app/links', { err: 'This ending is taken.' });
     }
   }
-  return back('/app', { err: 'Could not create the link, please try again.' });
+  return back('/app/links', { err: 'Could not create the link, please try again.' });
 }
 
 async function linkPage(env, request, url, account, linkId) {
   const link = await env.DB.prepare('SELECT * FROM links WHERE id = ? AND account_id = ?').bind(linkId, account.id).first();
-  if (!link) return html(messagePage(env, 'Not found', 'This link does not exist.'), 404);
+  if (!link) return html(page(env, account, 'links', 'Not found', '<div class="card"><h1>Link not found</h1><p><a href="/app/links">Back to links</a></p></div>'), 404);
   const since = now() - 30 * 86400000;
   const q = (col) => env.DB.prepare(`SELECT ${col} AS k, COUNT(*) AS n FROM clicks WHERE link_id = ? AND ts >= ? GROUP BY ${col} ORDER BY n DESC LIMIT 12`).bind(link.id, since).all();
-  const [daily, byOs, byApp, byCountry, byRef] = await Promise.all([
-    env.DB.prepare(`SELECT CAST((ts / 86400000) AS INTEGER) AS d, COUNT(*) AS n FROM clicks WHERE link_id = ? AND ts >= ? GROUP BY d ORDER BY d`).bind(link.id, since).all(),
+  const [daily, byOs, byApp, byCountry, byRef, total] = await Promise.all([
+    env.DB.prepare('SELECT CAST((ts / 86400000) AS INTEGER) AS d, COUNT(*) AS n FROM clicks WHERE link_id = ? AND ts >= ? GROUP BY d').bind(link.id, since).all(),
     q('os'), q('app'), q('country'), q('referrer'),
+    env.DB.prepare('SELECT COALESCE(SUM(clicks), 0) AS n FROM link_usage WHERE link_id = ?').bind(link.id).first(),
   ]);
-  const dayMap = new Map((daily.results || []).map((r) => [r.d, r.n]));
-  const today = Math.floor(now() / 86400000);
-  const days = [];
-  for (let d = today - 29; d <= today; d++) days.push({ d, n: dayMap.get(d) || 0 });
-  const max = Math.max(1, ...days.map((x) => x.n));
-  const total30 = days.reduce((s, x) => s + x.n, 0);
-  const chart = `<div class="chart">${days.map((x) => `<div title="${fmtDate(x.d * 86400000)}: ${x.n}" style="height:${Math.round((x.n / max) * 100)}%"></div>`).join('')}</div>
-<div class="row small muted" style="justify-content:space-between"><span>${fmtDate((today - 29) * 86400000)}</span><span style="text-align:right">today</span></div>`;
-  const list = (res, title) => `<div class="card"><h3>${title}</h3>${(res.results || []).length ? `<table>${res.results.map((r) => `<tr><td>${esc(r.k || 'unknown')}</td><td style="text-align:right">${fmt(r.n)}</td></tr>`).join('')}</table>` : '<p class="small muted">No clicks yet.</p>'}</div>`;
+  const chart = dayChart(daily.results);
   const short = `${origin(env, request)}/${account.slug}/${link.code}`;
   const app = buildAppLinks(link.dest_url);
 
-  const body = `${flash(url)}<p><a href="/app">&larr; All links</a></p>
-<div class="card"><h1 class="mono" style="font-size:18px">${esc(short.replace(/^https?:\/\//, ''))}</h1>
-<p><button class="btn ghost small" data-copy="${esc(short)}">Copy link</button> ${attributionBadge(link.dest_url)}</p>
-<div class="stat"><span class="small muted">Clicks, last 30 days</span><b>${fmt(total30)}</b></div>${chart}</div>
-<div class="grid">${list(byApp, 'By app')}${list(byOs, 'By device')}${list(byCountry, 'By country')}${list(byRef, 'By referring site')}</div>
-<div class="card"><h2>Edit</h2><form method="post" action="/app/links/${link.id}/update">
-<label>Amazon link</label><input name="url" required value="${esc(link.dest_url)}">
-<label>Name</label><input name="label" maxlength="80" value="${esc(link.label || '')}">
-<p><button class="btn">Save</button></p></form>
-<details><summary class="small muted">What opens on each device</summary>
+  const body = `${flash(url)}<p><a href="/app/links" class="small">&larr; All links</a></p>
+<div class="card"><div class="row" style="align-items:flex-start">
+<div style="flex:3 1 320px"><span class="badge">${esc(KIND_LABEL[link.kind] || link.kind)}</span> <span class="small muted">${esc(link.market)}</span> ${attributionBadge(link.dest_url)}${link.disabled ? ' <span class="badge bad">Off</span>' : ''}
+<h1 class="mono" style="font-size:20px;margin:12px 0 4px">${esc(short.replace(/^https?:\/\//, ''))}</h1>${link.label ? `<p class="muted">${esc(link.label)}</p>` : ''}
+<p style="margin-top:12px"><button class="btn" data-copy="${esc(short)}">Copy link</button> <a class="btn ghost" href="${esc(short)}" target="_blank" rel="noopener">Open</a></p>
+<div class="row" style="margin-top:18px"><div class="stat"><span class="k">Clicks, last 30 days</span><b>${fmt(chart.total)}</b></div><div class="stat"><span class="k">All time</span><b>${fmt(total ? total.n : 0)}</b></div><div class="stat"><span class="k">Created</span><b style="font-size:18px">${fmtDate(link.created_at)}</b></div></div></div>
+<div style="flex:0 0 auto;text-align:center"><div class="qr">${qrSvg(short).replace('<svg ', '<svg width="150" height="150" ')}</div><p class="small" style="margin-top:8px"><a href="/app/links/${link.id}/qr.svg" download="${esc(account.slug + '-' + link.code)}.svg">Download QR code</a></p></div>
+</div></div>
+<div class="card"><h2>Clicks per day</h2>${chart.svg}</div>
+<div class="grid">${breakdown(byApp, 'By app', APP_NAMES)}${breakdown(byOs, 'By device', OS_NAMES)}${breakdown(byCountry, 'By country')}${breakdown(byRef, 'By referring site')}</div>
+<div class="card" style="margin-top:18px"><h2>Edit</h2><form method="post" action="/app/links/${link.id}/update">
+<label for="url">Amazon link</label><input id="url" name="url" required value="${esc(link.dest_url)}">
+<p class="small muted" style="margin-top:6px">Change where the link goes. The short link stays the same everywhere you shared it.</p>
+<label for="label">Name</label><input id="label" name="label" maxlength="80" value="${esc(link.label || '')}">
+<p style="margin:16px 0 0"><button class="btn">Save changes</button></p></form>
+<details style="margin-top:18px"><summary class="small muted">What opens on each device</summary>
 <p class="small">iPhone: <span class="mono">${esc(app.ios)}</span></p><p class="small">Android: <span class="mono">${esc(app.android)}</span></p><p class="small">Computer and fallback: <span class="mono">${esc(app.web)}</span></p></details></div>
 <div class="card row" style="align-items:center">
-<form method="post" action="/app/links/${link.id}/toggle"><button class="btn ghost">${link.disabled ? 'Turn link on' : 'Turn link off'}</button></form>
-<form method="post" action="/app/links/${link.id}/delete" data-confirm="Delete this link and its stats? People who click it will see Link not found."><button class="btn danger">Delete link</button></form></div>`;
-  return html(layout(env, 'Link stats', body, { nav: userNav }));
+<form method="post" action="/app/links/${link.id}/toggle" style="flex:0 0 auto"><button class="btn ghost">${link.disabled ? 'Turn link on' : 'Turn link off'}</button></form>
+<form method="post" action="/app/links/${link.id}/delete" style="flex:0 0 auto" data-confirm="Delete this link and its stats? People who click it will see Link not found."><button class="btn danger">Delete link</button></form></div>`;
+  return html(page(env, account, 'links', 'Link stats', body));
 }
 
 async function updateLink(request, env, account, linkId) {
   const f = await form(request);
   const link = await env.DB.prepare('SELECT * FROM links WHERE id = ? AND account_id = ?').bind(linkId, account.id).first();
-  if (!link) return back('/app', { err: 'Link not found.' });
+  if (!link) return back('/app/links', { err: 'Link not found.' });
   let parsed;
   try { parsed = await parseDestination(f.url, false); } catch (e) { return back(`/app/links/${linkId}`, { err: e.message }); }
   await env.DB.prepare('UPDATE links SET dest_url = ?, kind = ?, market = ?, label = ? WHERE id = ?')
     .bind(parsed.url, parsed.kind, parsed.market, String(f.label || '').trim().slice(0, 80) || null, link.id).run();
   return back(`/app/links/${linkId}`, { ok: 'Saved. The short link now goes to the new destination.' });
+}
+
+function csvCell(v) {
+  const s = String(v ?? '');
+  return /[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g, '""')}"` : s;
+}
+
+async function exportCsv(env, request, account) {
+  const base = origin(env, request);
+  const month = monthKey();
+  const res = await env.DB.prepare(`SELECT l.*, COALESCE(u.clicks, 0) AS month_clicks,
+      (SELECT COALESCE(SUM(clicks), 0) FROM link_usage t WHERE t.link_id = l.id) AS total_clicks
+    FROM links l LEFT JOIN link_usage u ON u.link_id = l.id AND u.month = ? WHERE l.account_id = ? ORDER BY l.id`).bind(month, account.id).all();
+  const head = ['short_link', 'name', 'destination', 'type', 'marketplace', 'attribution_tag', 'status', 'clicks_this_month', 'clicks_total', 'created'];
+  const lines = [head.join(',')];
+  for (const l of res.results || []) {
+    lines.push([`${base}/${account.slug}/${l.code}`, l.label || '', l.dest_url, KIND_LABEL[l.kind] || l.kind, l.market,
+      hasTag(l.dest_url) ? 'yes' : 'no', l.disabled ? 'off' : 'on', l.month_clicks, l.total_clicks, fmtDate(l.created_at)].map(csvCell).join(','));
+  }
+  return new Response(lines.join('\r\n') + '\r\n', {
+    headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${account.slug}-links-${fmtDate(now())}.csv"`, 'Cache-Control': 'no-store' },
+  });
+}
+
+async function billingPage(env, request, url, account) {
+  const clicks = await monthClicks(env, account.id);
+  const isPro = account.plan === 'pro';
+  const can = billingConfigured(env);
+  const support = env.SUPPORT_EMAIL ? `<a href="mailto:${esc(env.SUPPORT_EMAIL)}">${esc(env.SUPPORT_EMAIL)}</a>` : 'support';
+  const upgradeNote = url.searchParams.get('upgrade') && !isPro && can
+    ? `<div class="note"><b>You chose Pro.</b> Continue to the secure payment page to finish.</div>` : '';
+  const action = isPro
+    ? (account.stripe_customer_id ? `<form method="post" action="/app/billing/portal"><button class="btn ghost">Manage billing</button></form><p class="small muted" style="margin-top:8px">Update your card, download invoices or cancel.</p>` : '<p class="small muted">Pro was given to your account by our team.</p>')
+    : (can ? `<form method="post" action="/app/billing/checkout"><button class="btn lg">Upgrade to Pro, $${PLANS.pro.price}/month</button></form><p class="small muted" style="margin-top:8px">Secure payment by Stripe. Cancel any time.</p>`
+      : `<p class="muted">Online payment opens soon. To get Pro now, write to ${support}.</p>`);
+  const li = (t) => `<li>${ICONS.check}${t}</li>`;
+  const body = `${flash(url)}${upgradeNote}
+<div class="ph"><div><h1>Plan and billing</h1><p class="muted">Your plan, usage and payments.</p></div></div>
+<div class="grid" style="margin-bottom:18px"><div class="card"><span class="small muted">Current plan</span><h2 style="font-size:26px;margin:4px 0 6px">${isPro ? 'Pro' : 'Free'}</h2>
+${account.sub_status && account.sub_status !== 'active' ? `<p><span class="badge warn">Subscription: ${esc(account.sub_status)}</span></p>` : ''}
+<p class="muted">${isPro ? `Unlimited clicks for $${PLANS.pro.price} per month.` : `${fmt(PLANS.free.clickLimit)} clicks per month, free forever.`}</p>${action}</div>
+<div class="card">${usageBlock(account, clicks)}</div></div>
+${isPro ? '' : `<div class="plans" style="justify-content:start;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+<div class="plan"><h3>Free</h3><div class="price">$0</div><ul>${li('Unlimited links')}${li(`${fmt(PLANS.free.clickLimit)} clicks per month`)}${li('App opening and Attribution tags')}${li('Click stats')}</ul><span class="badge" style="align-self:flex-start">Your plan</span></div>
+<div class="plan featured"><span class="pop">Recommended</span><h3>Pro</h3><div class="price">$${PLANS.pro.price}<span> / month</span></div><ul>${li('Everything in Free')}${li('<b>Unlimited clicks</b>')}${li('Priority email support')}</ul>
+${can ? `<form method="post" action="/app/billing/checkout"><button class="btn block">Upgrade to Pro</button></form>` : ''}</div></div>`}
+<p class="small muted" style="margin-top:18px">Over the Free limit your links keep working. Questions about billing? Write to ${support}.</p>`;
+  return page(env, account, 'billing', 'Plan and billing', body);
+}
+
+function settingsPage(env, request, url, account) {
+  const host = origin(env, request).replace(/^https?:\/\//, '');
+  const support = env.SUPPORT_EMAIL ? `<a href="mailto:${esc(env.SUPPORT_EMAIL)}">${esc(env.SUPPORT_EMAIL)}</a>` : 'support';
+  const activeSub = account.stripe_subscription_id && ACTIVE_STATUSES.has(account.sub_status || '');
+  const body = `${flash(url)}
+<div class="ph"><div><h1>Settings</h1><p class="muted">Your workspace and login.</p></div></div>
+<div class="card"><h2>Workspace</h2><form method="post" action="/app/settings/profile">
+<label for="name">Brand name</label><input id="name" name="name" required maxlength="60" value="${esc(account.name)}">
+<label for="email">Email</label><input id="email" name="email" type="email" required value="${esc(account.email)}">
+<p class="small muted" style="margin-top:6px">We send usage and billing emails here. You also log in with it.</p>
+<label>Link name</label><input value="${esc(account.slug)}" disabled>
+<p class="small muted" style="margin-top:6px">Your links look like ${esc(host)}/<b>${esc(account.slug)}</b>/summer. The link name cannot be changed, because it is part of every link you already shared. To change it, write to ${support}.</p>
+<p style="margin:16px 0 0"><button class="btn">Save</button></p></form></div>
+<div class="card"><h2>Password</h2><form method="post" action="/app/settings/password">
+<div class="row"><div><label for="cur">Current password</label><input id="cur" name="current" type="password" required autocomplete="current-password"></div>
+<div><label for="np">New password</label><input id="np" name="password" type="password" required minlength="8" autocomplete="new-password"></div></div>
+<p style="margin:16px 0 0"><button class="btn">Change password</button></p></form></div>
+<div class="card"><h2 class="bad">Delete account</h2><p class="muted">This deletes your workspace, all links and all stats. Your links stop working right away. This cannot be undone.</p>
+${activeSub ? '<p class="warn">You have an active Pro subscription. Cancel it in <a href="/app/billing">Plan and billing</a> first.</p>' : `<form method="post" action="/app/settings/delete" data-confirm="Delete your account, all links and all stats? This cannot be undone.">
+<div class="row"><div><label for="dp">Type your password to confirm</label><input id="dp" name="password" type="password" required autocomplete="current-password"></div><div style="flex:0 0 auto"><button class="btn danger">Delete my account</button></div></div></form>`}</div>`;
+  return page(env, account, 'settings', 'Settings', body);
+}
+
+async function updateProfile(request, env, account) {
+  const f = await form(request);
+  const name = String(f.name || '').trim().slice(0, 60);
+  const email = String(f.email || '').trim().toLowerCase();
+  if (!name) return back('/app/settings', { err: 'Enter your brand name.' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return back('/app/settings', { err: 'Enter a valid email.' });
+  if (email !== account.email) {
+    const taken = await env.DB.prepare('SELECT id FROM accounts WHERE email = ? AND id != ?').bind(email, account.id).first();
+    if (taken) return back('/app/settings', { err: 'This email is used by another account.' });
+  }
+  await env.DB.prepare('UPDATE accounts SET name = ?, email = ? WHERE id = ?').bind(name, email, account.id).run();
+  return back('/app/settings', { ok: 'Saved.' });
+}
+
+async function changePassword(request, env, account) {
+  const f = await form(request);
+  if (!(await checkPassword(String(f.current || ''), account.pass_hash))) return back('/app/settings', { err: 'Your current password is not right.' });
+  const password = String(f.password || '');
+  if (password.length < 8) return back('/app/settings', { err: 'Use a new password with at least 8 characters.' });
+  const passHash = await hashPassword(password);
+  await env.DB.prepare('UPDATE accounts SET pass_hash = ? WHERE id = ?').bind(passHash, account.id).run();
+  return redirect('/app/settings?ok=' + encodeURIComponent('Password changed.'), { 'Set-Cookie': await makeSession(env, { ...account, pass_hash: passHash }) });
+}
+
+async function deleteAccount(request, env, account) {
+  const f = await form(request);
+  if (!(await checkPassword(String(f.password || ''), account.pass_hash))) return back('/app/settings', { err: 'Wrong password. The account was not deleted.' });
+  if (account.stripe_subscription_id && ACTIVE_STATUSES.has(account.sub_status || '')) return back('/app/settings', { err: 'Cancel your Pro subscription first.' });
+  const id = account.id;
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM clicks WHERE account_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM link_usage WHERE link_id IN (SELECT id FROM links WHERE account_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM links WHERE account_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM usage WHERE account_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM notices WHERE account_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM resets WHERE account_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(id),
+  ]);
+  if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `Account deleted: ${account.slug}`, `<p>${esc(account.slug)} (${esc(account.email)}) deleted their account.</p>`);
+  return redirect('/?deleted=1', { 'Set-Cookie': cookie('gt_s', '', 0) });
+}
+
+function helpPage(env, request, account) {
+  const host = origin(env, request).replace(/^https?:\/\//, '');
+  const support = env.SUPPORT_EMAIL ? `<a href="mailto:${esc(env.SUPPORT_EMAIL)}">${esc(env.SUPPORT_EMAIL)}</a>` : 'our support email';
+  const body = `<div class="ph"><div><h1>Help and setup guide</h1><p class="muted">Everything you need to earn the Brand Referral Bonus on social traffic.</p></div></div>
+<div class="card" id="attribution"><h2>1. Get your Amazon Attribution link</h2><div class="prose" style="margin:0;max-width:none">
+<p>You need Amazon Brand Registry and an Amazon Ads account. In Amazon Attribution, create a tag for the channel you want to measure (for example Instagram ads, or one creator), choose the product or Brand Store page, and copy the click-through URL Amazon gives you.</p>
+<p>The link should contain parameters like <span class="mono">maas=</span>, <span class="mono">aa_campaignid=</span> and <span class="mono">ref_=aa_maas</span>. When a link has them, your link list shows <span class="badge ok">Attribution ✓</span>.</p>
+<p><b>Tip:</b> make a separate tag for every channel and every creator so you see who sends buyers.</p></div></div>
+<div class="card"><h2>2. Create your deep link</h2><div class="prose" style="margin:0;max-width:none">
+<p>Open <a href="/app/links#new">Links</a>, paste the Amazon link, give it a name and, if you like, a custom ending. Your link will look like <span class="mono">${esc(host)}/${esc(account.slug)}/summer</span>.</p>
+<p>Tick <b>Open as add to cart</b> to send shoppers to the cart with your product already in it (product links only).</p></div></div>
+<div class="card"><h2>3. Test it on your phone</h2><div class="prose" style="margin:0;max-width:none"><ul>
+<li><b>iPhone:</b> send the link to yourself in Instagram DM and tap it. iPhone asks "Open in Amazon?", then the Amazon app opens on your page.</li>
+<li><b>Android:</b> tap the link inside TikTok or Instagram. The Amazon app opens.</li>
+<li><b>No Amazon app:</b> the same page opens in the browser, with the same tags.</li>
+<li>Scan the QR code on a link's page with your phone camera for a quick test.</li></ul></div></div>
+<div class="card"><h2>4. Share it and check results</h2><div class="prose" style="margin:0;max-width:none">
+<p>Use the link in ads, bio links, stories, creator posts, emails and QR codes on packaging. Clicks show here right away. Sales and bonus show in your Amazon Attribution and Brand Referral Bonus reports, usually after one or two days.</p></div></div>
+<div class="card"><h2>Common questions</h2><div class="faq" style="max-width:none">
+<details><summary>My link says "No Attribution tag"</summary><p>The link works, but Amazon cannot credit the sale to you. Open the link, click Edit, and paste the click-through URL from Amazon Attribution instead.</p></details>
+<details><summary>Can I change where a link goes?</summary><p>Yes. Open the link, change the Amazon link in Edit and save. Everyone who clicks from now on goes to the new page.</p></details>
+<details><summary>Why do my clicks here differ from Amazon's numbers?</summary><p>We do not count bots and link previews, and Amazon counts in its own way and time zone. Small differences are normal.</p></details>
+<details><summary>What happens over ${fmt(PLANS.free.clickLimit)} clicks on Free?</summary><p>Your links keep working. We email you and suggest Pro for unlimited clicks.</p></details>
+</div></div>
+<div class="card"><h2>Need help?</h2><p class="muted">Write to ${support}. We usually answer within one business day.</p></div>`;
+  return page(env, account, 'help', 'Help', body);
 }
 
 // ---------------------------------------------------------------------------
@@ -1016,16 +1157,16 @@ async function stripe(env, path, params) {
 }
 
 async function checkout(request, env, account) {
-  if (!env.STRIPE_SECRET_KEY || !env.STRIPE_PRICE_PRO) return back('/app', { err: 'Payments are not set up yet.' });
-  if (account.plan === 'pro' && account.stripe_subscription_id) return back('/app', { ok: 'You are already on Pro.' });
+  if (!env.STRIPE_SECRET_KEY || !env.STRIPE_PRICE_PRO) return back('/app/billing', { err: 'Payments are not set up yet.' });
+  if (account.plan === 'pro' && account.stripe_subscription_id) return back('/app/billing', { ok: 'You are already on Pro.' });
   const base = origin(env, request);
   try {
     const s = await stripe(env, 'checkout/sessions', {
       mode: 'subscription',
       'line_items[0][price]': env.STRIPE_PRICE_PRO,
       'line_items[0][quantity]': 1,
-      success_url: `${base}/app?ok=${encodeURIComponent('Thank you! You are on Pro now.')}`,
-      cancel_url: `${base}/app`,
+      success_url: `${base}/app/billing?ok=${encodeURIComponent('Thank you! You are on Pro now.')}`,
+      cancel_url: `${base}/app/billing`,
       client_reference_id: account.id,
       customer: account.stripe_customer_id || undefined,
       customer_email: account.stripe_customer_id ? undefined : account.email,
@@ -1035,17 +1176,17 @@ async function checkout(request, env, account) {
     });
     return redirect(s.url);
   } catch (e) {
-    return back('/app', { err: 'Payment page could not open: ' + e.message });
+    return back('/app/billing', { err: 'Payment page could not open: ' + e.message });
   }
 }
 
 async function portal(request, env, account) {
-  if (!account.stripe_customer_id) return back('/app', { err: 'No billing account yet.' });
+  if (!account.stripe_customer_id) return back('/app/billing', { err: 'No billing account yet.' });
   try {
-    const s = await stripe(env, 'billing_portal/sessions', { customer: account.stripe_customer_id, return_url: `${origin(env, request)}/app` });
+    const s = await stripe(env, 'billing_portal/sessions', { customer: account.stripe_customer_id, return_url: `${origin(env, request)}/app/billing` });
     return redirect(s.url);
   } catch (e) {
-    return back('/app', { err: 'Billing page could not open: ' + e.message });
+    return back('/app/billing', { err: 'Billing page could not open: ' + e.message });
   }
 }
 
@@ -1110,9 +1251,9 @@ async function stripeWebhook(request, env) {
 
 async function ownerPage(env, request, url) {
   if (!(await isOwner(env, request))) {
-    const body = `<div class="card" style="max-width:380px;margin:20px auto"><h1>Owner</h1>${flash(url)}
+    const body = `<div class="card"><h1>Owner</h1>${flash(url)}
 ${env.OWNER_PASSWORD ? '' : '<p class="bad">Set the OWNER_PASSWORD secret first.</p>'}
-<form method="post" action="/owner/login"><label>Password</label><input name="password" type="password" required><p><button class="btn">Log in</button></p></form></div>`;
+<form method="post" action="/owner/login"><label>Password</label><input name="password" type="password" required><p style="margin-top:16px"><button class="btn block">Log in</button></p></form></div>`;
     return layout(env, 'Owner', body);
   }
   const month = monthKey();
@@ -1142,14 +1283,14 @@ ${env.OWNER_PASSWORD ? '' : '<p class="bad">Set the OWNER_PASSWORD secret first.
   }).join('');
 
   const body = `${flash(url)}${warnings.map((w) => `<div class="note warn">${esc(w)}</div>`).join('')}
-<div class="grid"><div class="card stat"><span class="small muted">Accounts</span><b>${fmt(accounts.length)}</b></div>
+<h1>Owner</h1><div class="grid" style="margin-bottom:18px"><div class="card stat"><span class="small muted">Accounts</span><b>${fmt(accounts.length)}</b></div>
 <div class="card stat"><span class="small muted">Paying</span><b>${fmt(paying.length)}</b></div>
 <div class="card stat"><span class="small muted">MRR</span><b>$${fmt(paying.length * PLANS.pro.price)}</b></div>
 <div class="card stat"><span class="small muted">Clicks this month</span><b>${fmt(totalClicks)}</b><span class="small muted">${fmt(overFree.length)} Free accounts over the limit</span></div></div>
 <div class="card"><h2>Accounts</h2><div class="scroll"><table><tr><th>Client</th><th>Email</th><th>Plan</th><th>Clicks this month</th><th>Links</th><th>Joined</th><th>Status</th><th></th></tr>${rows}</table></div>
 <p class="small muted">Pause stops all of a client's links (they show "Link paused"). Give Pro sets the plan by hand, without Stripe, for example for a partner.</p></div>
 <form method="post" action="/owner/logout"><button class="btn ghost small">Log out of owner page</button></form>`;
-  return layout(env, 'Owner', body, { nav: '<a href="/owner">Owner</a>' });
+  return layout(env, 'Owner', body, { nav: '<a class="login" href="/owner">Owner</a>', wide: true });
 }
 
 async function ownerAction(request, env, id) {
@@ -1185,14 +1326,23 @@ async function route(request, env, ctx) {
     }
   }
 
-  if (path === '/robots.txt') return new Response('User-agent: *\nDisallow: /app\nDisallow: /owner\n', { headers: { 'Content-Type': 'text/plain' } });
-  if (path === '/favicon.ico') return new Response(null, { status: 204 });
+  if (path === '/robots.txt') {
+    return new Response(`User-agent: *\nDisallow: /app\nDisallow: /owner\nSitemap: ${origin(env, request)}/sitemap.xml\n`, { headers: { 'Content-Type': 'text/plain' } });
+  }
+  if (path === '/sitemap.xml') return new Response(sitemapXml(env), { headers: { 'Content-Type': 'application/xml' } });
+  if (path === '/favicon.svg' || path === '/favicon.ico') {
+    return new Response(FAVICON_SVG, { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' } });
+  }
 
   await ensureSchema(env);
 
   if (path === '/stripe/webhook' && method === 'POST') return stripeWebhook(request, env);
 
-  if (path === '/') return html(landing(env));
+  const pub = { '/': homePage, '/pricing': pricingPage, '/brand-referral-bonus': guidePage, '/terms': termsPage, '/privacy': privacyPage };
+  if (pub[path] && (method === 'GET' || method === 'HEAD')) {
+    const user = Boolean(getCookie(request, 'gt_s'));
+    return html(pub[path](env, { user }));
+  }
   if (path === '/signup') {
     if (method === 'POST') return handleSignup(request, env, url);
     return html(signupPage(env, url));
@@ -1221,17 +1371,35 @@ async function route(request, env, ctx) {
     if (!env.APP_SECRET) return html(messagePage(env, 'Not set up', 'Set the APP_SECRET secret first.'), 500);
     const account = await currentAccount(env, request);
     if (!account) return redirect('/login');
-    if (path === '/app') return html(await dashboard(env, request, url, account));
+    if (method === 'GET' || method === 'HEAD') {
+      if (path === '/app') return html(await overviewPage(env, request, url, account));
+      if (path === '/app/links') return html(await linksPage(env, request, url, account));
+      if (path === '/app/links.csv') return exportCsv(env, request, account);
+      if (path === '/app/billing') return html(await billingPage(env, request, url, account));
+      if (path === '/app/settings') return html(settingsPage(env, request, url, account));
+      if (path === '/app/help') return html(helpPage(env, request, account));
+      const qr = path.match(/^\/app\/links\/(\d+)\/qr\.svg$/);
+      if (qr) {
+        const l = await env.DB.prepare('SELECT code FROM links WHERE id = ? AND account_id = ?').bind(Number(qr[1]), account.id).first();
+        if (!l) return new Response('Not found', { status: 404 });
+        return new Response(qrSvg(`${origin(env, request)}/${account.slug}/${l.code}`).replace('<svg ', '<svg width="600" height="600" '), {
+          headers: { 'Content-Type': 'image/svg+xml', 'Content-Disposition': `attachment; filename="${account.slug}-${l.code}.svg"` },
+        });
+      }
+    }
     if (method === 'POST') {
       if (path === '/app/links') return createLink(request, env, account);
       if (path === '/app/billing/checkout') return checkout(request, env, account);
       if (path === '/app/billing/portal') return portal(request, env, account);
+      if (path === '/app/settings/profile') return updateProfile(request, env, account);
+      if (path === '/app/settings/password') return changePassword(request, env, account);
+      if (path === '/app/settings/delete') return deleteAccount(request, env, account);
       const m = path.match(/^\/app\/links\/(\d+)\/(update|toggle|delete)$/);
       if (m) {
         const id = Number(m[1]);
         if (m[2] === 'update') return updateLink(request, env, account, id);
         const link = await env.DB.prepare('SELECT * FROM links WHERE id = ? AND account_id = ?').bind(id, account.id).first();
-        if (!link) return back('/app', { err: 'Link not found.' });
+        if (!link) return back('/app/links', { err: 'Link not found.' });
         if (m[2] === 'toggle') {
           await env.DB.prepare('UPDATE links SET disabled = ? WHERE id = ?').bind(link.disabled ? 0 : 1, id).run();
           return back(`/app/links/${id}`, { ok: link.disabled ? 'Link is on.' : 'Link is off.' });
@@ -1241,7 +1409,7 @@ async function route(request, env, ctx) {
           env.DB.prepare('DELETE FROM link_usage WHERE link_id = ?').bind(id),
           env.DB.prepare('DELETE FROM links WHERE id = ?').bind(id),
         ]);
-        return back('/app', { ok: 'Link deleted.' });
+        return back('/app/links', { ok: 'Link deleted.' });
       }
     }
     const lp = path.match(/^\/app\/links\/(\d+)$/);

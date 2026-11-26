@@ -2,7 +2,7 @@
 
 Сервис диплинков для продавцов Amazon, который продаётся по подписке. Клиент вставляет свою ссылку Amazon Attribution и получает короткую ссылку вида `https://go.gotracking.cc/acme/summer`. На телефоне она открывает приложение Amazon, на компьютере сайт Amazon. Все параметры Attribution (`maas`, `aa_campaignid`, `aa_adgroupid`, `aa_creativeid`, `ref_`, `tag`) передаются без изменений, поэтому продажа засчитывается в Brand Referral Bonus.
 
-Весь сервис находится в одном файле `worker.js`: Cloudflare Worker и база D1. Оплата идёт через Stripe, письма через Resend. Старый worker `amazon-links` для Rinfit этот сервис не трогает.
+Сервис состоит из нескольких файлов: `worker.js` (ссылки, кабинет клиента, оплата, страница владельца), `site.js` (публичный сайт: главная, Pricing, гайд по Brand Referral Bonus, Terms, Privacy), `ui.js` (дизайн и шаблоны страниц), `config.js` (тарифы и маркетплейсы). Это один Cloudflare Worker и база D1, выкладывается командой `npx wrangler deploy` (вставлять код вручную в дашборд больше нельзя, файлов несколько). Оплата идёт через Stripe, письма через Resend. Старый worker `amazon-links` для Rinfit этот сервис не трогает.
 
 ## Тарифы
 
@@ -25,7 +25,13 @@
 
 ## Адреса
 
-`/` лендинг с ценами · `/signup` `/login` `/forgot` · `/app` кабинет клиента · `/owner` ваша страница · `/<клиент>/<код>` ссылки · `/stripe/webhook` для Stripe.
+Публичный сайт: `/` главная (проблема, как работает, возможности, калькулятор бонуса, сравнение, цены, FAQ) · `/pricing` · `/brand-referral-bonus` гайд · `/terms` · `/privacy` · `/sitemap.xml`.
+
+Вход: `/signup` `/login` `/forgot` `/reset`.
+
+Кабинет клиента: `/app` Overview (статистика за 30 дней, чек-лист для новичка) · `/app/links` создание и список ссылок, поиск, экспорт CSV · `/app/links/<id>` статистика, QR код, редактирование · `/app/billing` тариф и оплата · `/app/settings` имя, email, пароль, удаление аккаунта · `/app/help` инструкция.
+
+Остальное: `/owner` ваша страница · `/<клиент>/<код>` ссылки · `/stripe/webhook` для Stripe.
 
 ## Установка
 
@@ -50,7 +56,9 @@
 | STRIPE_PRICE_PRO | Text | `price_...` от продукта Pro за $10 в месяц |
 | RESEND_API_KEY | Secret | `re_...` |
 | EMAIL_FROM | Text | `GoTracking <billing@gotracking.cc>` |
-| TERMS_URL, PRIVACY_URL, SUPPORT_EMAIL | Text | Ссылки в футере. Нужны до включения live режима в Stripe. |
+| SUPPORT_EMAIL | Text | Адрес поддержки, показывается на сайте и в кабинете |
+| LEGAL_NAME | Text | Название вашей компании или ИП для Terms и Privacy |
+| TERMS_URL, PRIVACY_URL | Text | Необязательно. Если не заданы, используются встроенные страницы `/terms` и `/privacy` (это черновики, их нужно проверить). |
 
 7. **Stripe.** Создайте один продукт Pro с ежемесячной ценой $10 и скопируйте его Price ID. Webhook: `https://go.gotracking.cc/stripe/webhook`, события `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`. В Customer portal разрешите обновлять карту и отменять подписку.
 8. **Resend.** Подтвердите домен `gotracking.cc` и создайте API ключ.
