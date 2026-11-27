@@ -1026,22 +1026,34 @@ async function billingPage(env, request, url, account) {
   const can = billingConfigured(env);
   const support = env.SUPPORT_EMAIL ? `<a href="mailto:${esc(env.SUPPORT_EMAIL)}">${esc(env.SUPPORT_EMAIL)}</a>` : 'support';
   const upgradeNote = url.searchParams.get('upgrade') && !isPro && can
-    ? `<div class="note"><b>You chose Pro.</b> Continue to the secure payment page to finish.</div>` : '';
-  const action = isPro
-    ? (account.stripe_customer_id ? `<form method="post" action="/app/billing/portal"><button class="btn ghost">Manage billing</button></form><p class="small muted" style="margin-top:8px">Update your card, download invoices or cancel.</p>` : '<p class="small muted">Pro was given to your account by our team.</p>')
-    : (can ? `<form method="post" action="/app/billing/checkout"><button class="btn lg">Upgrade to Pro, $${PLANS.pro.price}/month</button></form><p class="small muted" style="margin-top:8px">Secure payment by Stripe. Cancel any time.</p>`
-      : `<p class="muted">Online payment opens soon. To get Pro now, write to ${support}.</p>`);
+    ? `<div class="note"><b>You chose Pro.</b> Click Upgrade to Pro below to finish on the secure payment page.</div>` : '';
   const li = (t) => `<li>${ICONS.check}${t}</li>`;
+  const current = '<span class="badge ok" style="align-self:flex-start;margin-bottom:10px">Current plan</span>';
+  const pct = Math.min(100, Math.round((clicks / PLANS.free.clickLimit) * 100));
+
+  const freeUsage = isPro ? '' : `<div style="margin-bottom:18px"><div class="small muted">Clicks this month: <b style="color:var(--ink)">${fmt(clicks)}</b> of ${fmt(PLANS.free.clickLimit)}</div><div class="bar" style="margin-top:6px"><i style="width:${pct}%"></i></div>
+<div class="small ${clicks >= PLANS.free.clickLimit ? 'warn' : 'muted'}" style="margin-top:6px">${clicks >= PLANS.free.clickLimit ? 'You passed the Free limit. Your links keep working.' : 'Resets on the 1st of each month.'}</div></div>`;
+  const freeBottom = isPro ? '' : (can
+    ? `<form method="post" action="/app/billing/checkout"><button class="btn lg block">Upgrade to Pro, $${PLANS.pro.price}/month</button></form>`
+    : `<p class="muted small">Online payment opens soon. To get Pro now, write to ${support}.</p>`);
+
+  const proUsage = isPro ? `<div style="margin-bottom:18px" class="small muted">Clicks this month: <b style="color:var(--ink)">${fmt(clicks)}</b>, unlimited</div>` : '';
+  const proBottom = isPro
+    ? (account.stripe_customer_id
+      ? `<form method="post" action="/app/billing/portal"><button class="btn ghost lg block">Manage billing</button></form><p class="small muted center" style="margin:8px 0 0">Update your card, download invoices or cancel.</p>`
+      : '<p class="small muted">Pro was given to your account by our team.</p>')
+    : (can ? `<form method="post" action="/app/billing/checkout"><button class="btn lg block">Upgrade to Pro</button></form><p class="small muted center" style="margin:8px 0 0">Secure payment by Stripe. Cancel any time.</p>` : '');
+
   const body = `${flash(url)}${upgradeNote}
 <div class="ph"><div><h1>Plan and billing</h1><p class="muted">Your plan, usage and payments.</p></div></div>
-<div class="grid" style="margin-bottom:18px"><div class="card"><span class="small muted">Current plan</span><h2 style="font-size:26px;margin:4px 0 6px">${isPro ? 'Pro' : 'Free'}</h2>
-${account.sub_status && account.sub_status !== 'active' ? `<p><span class="badge warn">Subscription: ${esc(account.sub_status)}</span></p>` : ''}
-<p class="muted">${isPro ? `Unlimited clicks for $${PLANS.pro.price} per month.` : `${fmt(PLANS.free.clickLimit)} clicks per month, free forever.`}</p>${action}</div>
-<div class="card">${usageBlock(account, clicks)}</div></div>
-${isPro ? '' : `<div class="plans" style="justify-content:start;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
-<div class="plan"><h3>Free</h3><div class="price">$0</div><ul>${li('Unlimited links')}${li(`${fmt(PLANS.free.clickLimit)} clicks per month`)}${li('App opening and Attribution tags')}${li('Click stats')}</ul><span class="badge" style="align-self:flex-start">Your plan</span></div>
-<div class="plan featured"><span class="pop">Recommended</span><h3>Pro</h3><div class="price">$${PLANS.pro.price}<span> / month</span></div><ul>${li('Everything in Free')}${li('<b>Unlimited clicks</b>')}${li('Priority email support')}</ul>
-${can ? `<form method="post" action="/app/billing/checkout"><button class="btn block">Upgrade to Pro</button></form>` : ''}</div></div>`}
+${account.sub_status && !['active', 'canceled'].includes(account.sub_status) ? `<div class="note">Subscription status: <b>${esc(account.sub_status)}</b>. Please check your card in Manage billing.</div>` : ''}
+<div class="plans" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr));justify-content:stretch">
+<div class="plan" style="${isPro ? '' : 'border:2px solid var(--good)'}">${isPro ? '' : current}<h3>Free</h3><div class="price">$0<span> forever</span></div>
+<ul>${li('Unlimited links')}${li(`${fmt(PLANS.free.clickLimit)} clicks per month`)}${li('Opens the Amazon app on iPhone and Android')}${li('Amazon Attribution tags kept')}${li('Click stats')}</ul>
+${freeUsage}${freeBottom}</div>
+<div class="plan featured">${isPro ? current : '<span class="pop">Recommended</span>'}<h3>Pro</h3><div class="price">$${PLANS.pro.price}<span> / month</span></div>
+<ul>${li('Everything in Free')}${li('<b>Unlimited clicks</b>')}${li('Priority email support')}${li('Cancel any time, links keep working')}</ul>
+${proUsage}${proBottom}</div></div>
 <p class="small muted" style="margin-top:18px">Over the Free limit your links keep working. Questions about billing? Write to ${support}.</p>`;
   return page(env, account, 'billing', 'Plan and billing', body);
 }
