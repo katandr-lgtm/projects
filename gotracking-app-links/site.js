@@ -29,7 +29,7 @@ function faqBlock(env) {
     ['What happens when I pass ' + fmt(PLANS.free.clickLimit) + ' clicks on Free?', 'Your links keep working. We send you an email and ask you to upgrade to Pro. Click counters reset on the 1st of every month.'],
     ['Can I change where a link goes later?', 'Yes. Edit the destination at any time and the short link stays the same, so you never need to change a published ad or bio.'],
     ['Can I cancel Pro?', 'Yes, any time, in one click from your workspace. Your account goes back to Free and your links keep working.'],
-    ['Is ' + b + ' part of Amazon?', 'No. ' + b + ' is an independent service. It works with your own Amazon Attribution tags.'],
+    ['Is ' + b + ' an Amazon Ads partner?', 'Yes. ' + b + ' is an Amazon Ads partner (a member of the Amazon Ads Partner Network). We are an independent service provider and are not affiliated with or endorsed by Amazon. ' + b + ' works with your own Amazon Attribution tags.'],
   ];
   return `<div class="faq">${qa.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>`;
 }
@@ -39,7 +39,7 @@ export function homePage(env, { user = false } = {}) {
   const host = esc(publicHost(env));
   const body = `
 <section class="hero"><div class="wrap"><div>
-<span class="eyebrow">${ICONS.tag} Built for the Amazon Brand Referral Bonus</span>
+<span class="eyebrow">${ICONS.shield} Amazon Ads partner · Built for the Brand Referral Bonus</span>
 <h1>Turn social traffic into <em>Amazon sales</em> that earn you a bonus</h1>
 <p class="lead">${b} deep links open the Amazon app straight from Instagram, TikTok and Facebook, where shoppers are already signed in. Your Amazon Attribution tags stay intact, so every sale counts toward your Brand Referral Bonus.</p>
 <div class="ctas"><a class="btn lg" href="${user ? '/app' : '/signup'}">${user ? 'Open your workspace' : 'Create free account'}</a><a class="btn ghost lg" href="#how">See how it works</a></div>
@@ -52,6 +52,9 @@ export function homePage(env, { user = false } = {}) {
 <div class="sheet"><div class="t">Open in the Amazon app?</div><div class="u">${host}/yourbrand/pan</div>
 <div class="tags"><span>maas ✓</span><span>aa_campaignid ✓</span><span>ref_ ✓</span></div><div class="open">Open Amazon</div></div>
 </div></div></div></div></section>
+
+<section class="partner"><div class="wrap"><div class="pbox">${ICONS.shield}<div><div class="pt">We are an Amazon Ads partner</div>
+<div class="ps">${b} is a member of the Amazon Ads Partner Network, built around Amazon Attribution and the Brand Referral Bonus.</div></div></div></div></section>
 
 <section class="s"><div class="wrap">
 <div class="s-head"><div class="kicker">The problem</div><h2>Your social clicks are leaking sales and bonus</h2><p>Amazon links shared in social apps open in a small in-app browser. That is where good traffic goes to die.</p></div>

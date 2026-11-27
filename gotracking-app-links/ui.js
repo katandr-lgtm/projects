@@ -97,6 +97,8 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;p
 .sheet .open{margin-top:12px;background:#5b3df5;color:#fff;border-radius:10px;padding:10px;text-align:center;font-weight:700}
 .sheet .tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.sheet .tags span{background:#e7f6ef;color:#12805c;border-radius:99px;padding:2px 8px;font-size:11px;font-weight:700}
 @keyframes up{from{transform:translateY(30px);opacity:0}to{transform:none;opacity:1}}
+.partner{padding:0 0 8px}.pbox{display:flex;align-items:center;gap:22px;justify-content:center;text-align:left;border:2px solid var(--brand);background:var(--brand-soft);border-radius:20px;padding:26px 30px;max-width:980px;margin:0 auto}.pbox svg{width:56px;height:56px;color:var(--brand);flex:none}.pt{font-size:38px;font-weight:800;letter-spacing:-.03em;line-height:1.1;text-transform:uppercase}.ps{color:var(--muted);margin-top:6px;font-size:16px}
+@media (max-width:640px){.pbox{flex-direction:column;text-align:center;padding:22px}.pt{font-size:26px}}
 section.s{padding:84px 0}section.s.alt{background:var(--soft)}
 .s-head{max-width:720px;margin:0 auto 46px;text-align:center}.s-head h2{font-size:38px;letter-spacing:-.03em}.s-head p{font-size:18px;color:var(--muted)}
 .kicker{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--brand);margin-bottom:10px}
@@ -193,7 +195,7 @@ function siteFooter(env) {
 <div><h4>Product</h4><a href="/#how">How it works</a><a href="/#features">Features</a><a href="/pricing">Pricing</a><a href="/signup">Create account</a></div>
 <div><h4>Resources</h4><a href="/brand-referral-bonus">Brand Referral Bonus guide</a><a href="/#faq">FAQ</a>${support}</div>
 <div><h4>Company</h4><a href="${esc(env.TERMS_URL || '/terms')}">Terms of Service</a><a href="${esc(env.PRIVACY_URL || '/privacy')}">Privacy Policy</a><a href="/login">Log in</a></div>
-</div><div class="legal">&copy; ${new Date().getUTCFullYear()} ${b}. ${b} is an independent service and is not affiliated with, endorsed or sponsored by Amazon. Amazon, Amazon Attribution and Brand Referral Bonus are trademarks of Amazon.com, Inc. or its affiliates.</div></div></footer>`;
+</div><div class="legal">&copy; ${new Date().getUTCFullYear()} ${b}. ${b} is an Amazon Ads partner. We are an independent service provider and are not affiliated with or endorsed by Amazon. Amazon, Amazon Ads, and all related logos are trademarks of Amazon.com, Inc., or its affiliates.</div></div></footer>`;
 }
 
 // Public marketing pages.
