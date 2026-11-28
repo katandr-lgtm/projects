@@ -1348,34 +1348,6 @@ async function route(request, env, ctx) {
 
   await ensureSchema(env);
 
-  // TEMPORARY: one-time Stripe live setup. Remove after use.
-  if (path === '/owner/stripe-setup' && method === 'POST' && env.SETUP_TOKEN && safeEqual(request.headers.get('X-Setup-Token') || '', env.SETUP_TOKEN)) {
-    const key = env.STRIPE_SECRET_KEY || '';
-    if (!/^(sk|rk)_live_/.test(key)) return new Response(JSON.stringify({ error: 'not a live key', prefix: key.slice(0, 8) }), { status: 400 });
-    const base = origin(env, request);
-    const out = { mode: key.slice(0, 8) };
-    try {
-      const product = await stripe(env, 'products', { name: 'GoTracking Pro', description: 'Unlimited clicks on all your links' });
-      out.product = product.id;
-      const price = await stripe(env, 'prices', { product: product.id, unit_amount: 1000, currency: 'usd', 'recurring[interval]': 'month', nickname: 'Pro monthly' });
-      out.price = price.id;
-      const ev = ['checkout.session.completed', 'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'];
-      const p = { url: base + '/stripe/webhook', description: 'GoTracking site' };
-      ev.forEach((e, i) => { p[`enabled_events[${i}]`] = e; });
-      const hook = await stripe(env, 'webhook_endpoints', p);
-      out.webhook = hook.id; out.whsec = hook.secret;
-      const portalCfg = await stripe(env, 'billing_portal/configurations', {
-        'business_profile[headline]': 'GoTracking billing',
-        'features[payment_method_update][enabled]': 'true',
-        'features[invoice_history][enabled]': 'true',
-        'features[subscription_cancel][enabled]': 'true',
-        'features[subscription_cancel][mode]': 'at_period_end',
-        default_return_url: base + '/app/billing',
-      });
-      out.portal = portalCfg.id;
-    } catch (e) { out.error = String(e.message || e); }
-    return new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } });
-  }
   if (path === '/stripe/webhook' && method === 'POST') return stripeWebhook(request, env);
 
   const pub = { '/': homePage, '/pricing': pricingPage, '/brand-referral-bonus': guidePage, '/terms': termsPage, '/privacy': privacyPage };

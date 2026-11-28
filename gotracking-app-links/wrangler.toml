@@ -21,6 +21,6 @@ LEGAL_NAME = "Vertex Digital Forge, LLC"
 SUPPORT_EMAIL = "support@gotracking.cc"
 EMAIL_FROM = "GoTracking <hello@gotracking.cc>"
 OWNER_EMAIL = "vertexdigitalforge@gmail.com"
-# Stripe sandbox (test) IDs. Replace with live IDs when switching to real payments.
-STRIPE_PRICE_PRO = "price_1UgCUeQemAXHsY8YiwT10gRS"
-STRIPE_PORTAL_CONFIG = "bpc_1UgCUeQemAXHsY8YvYXfLJhk"
+# Stripe LIVE IDs (switched 2026-11-28).
+STRIPE_PRICE_PRO = "price_1UgqNhH1Mu0UzpQ1hJNtaQ6a"
+STRIPE_PORTAL_CONFIG = "bpc_1UgqNiH1Mu0UzpQ1Wqtbza5F"
