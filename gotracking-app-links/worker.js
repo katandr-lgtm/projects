@@ -1327,6 +1327,11 @@ async function ownerAction(request, env, id) {
 
 async function route(request, env, ctx) {
   const url = new URL(request.url);
+  // gotracking.cc and www.gotracking.cc redirect permanently to the main address, keeping the path.
+  if (url.hostname === 'gotracking.cc' || url.hostname === 'www.gotracking.cc') {
+    const main = (env.PUBLIC_ORIGIN || 'https://go.gotracking.cc').replace(/\/+$/, '');
+    return Response.redirect(main + url.pathname + url.search, 301);
+  }
   const path = url.pathname.replace(/\/+$/, '') || '/';
   const method = request.method;
 

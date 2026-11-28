@@ -4,7 +4,12 @@ name = "app-links-saas"
 main = "worker.js"
 compatibility_date = "2025-09-01"
 
-routes = [{ pattern = "go.gotracking.cc", custom_domain = true }]
+routes = [
+  { pattern = "go.gotracking.cc", custom_domain = true },
+  # The root domain and www only redirect (301) to go.gotracking.cc, so there is one address for search engines.
+  { pattern = "gotracking.cc", custom_domain = true },
+  { pattern = "www.gotracking.cc", custom_domain = true },
+]
 
 [[d1_databases]]
 binding = "DB"
