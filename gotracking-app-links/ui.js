@@ -162,12 +162,23 @@ document.addEventListener('click',function(e){var b=e.target.closest('[data-copy
 document.addEventListener('submit',function(e){var m=e.target.getAttribute('data-confirm');if(m&&!confirm(m))e.preventDefault();});
 </script>`;
 
+// Google Tag Manager (container id from the GTM_ID var). Added to every HTML page of the site and
+// workspace, but not to the deep link redirect page, which must stay as fast as possible.
+function gtmHead(env) {
+  const id = /^GTM-[A-Z0-9]+$/.test(env.GTM_ID || '') ? env.GTM_ID : '';
+  return id ? `<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${id}');</script>` : '';
+}
+function gtmBody(env) {
+  const id = /^GTM-[A-Z0-9]+$/.test(env.GTM_ID || '') ? env.GTM_ID : '';
+  return id ? `<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=${id}" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>` : '';
+}
+
 function head(env, { title, description, path = '/', noindex = false }) {
   const b = brandName(env);
   const site = (env.PUBLIC_ORIGIN || 'https://go.gotracking.cc').replace(/\/+$/, '');
   const full = title ? `${title} | ${b}` : b;
   const desc = description || `${b} creates deep links that open the Amazon app and keep your Amazon Attribution tags, so sales from social traffic count toward the Brand Referral Bonus.`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">${gtmHead(env)}
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(full)}</title><meta name="description" content="${esc(desc)}">
 ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${esc(site + path)}">`}
@@ -200,14 +211,14 @@ function siteFooter(env) {
 
 // Public marketing pages.
 export function siteLayout(env, { title, description, path, body, user = false, noindex = false }) {
-  return `${head(env, { title, description, path, noindex })}<body>${siteNav(env, user)}<main>${body}</main>${siteFooter(env)}${COMMON_JS}</body></html>`;
+  return `${head(env, { title, description, path, noindex })}<body>${gtmBody(env)}${siteNav(env, user)}<main>${body}</main>${siteFooter(env)}${COMMON_JS}</body></html>`;
 }
 
 // Login, signup, messages and the owner page: logo bar and one centered column.
 export function plainLayout(env, title, body, { nav = '', wide = false } = {}) {
   const b = esc(brandName(env));
   const inner = wide ? `<div class="wrap" style="padding-top:28px;padding-bottom:60px">${body}</div>` : `<div class="auth"><div style="width:100%;max-width:${wide ? 1100 : 460}px">${body}</div></div>`;
-  return `${head(env, { title, noindex: true })}<body>
+  return `${head(env, { title, noindex: true })}<body>${gtmBody(env)}
 <header class="nav"><div class="wrap"><a class="logo" href="/">${LOGO_SVG}${b}</a><div class="act">${nav}</div></div></header>
 <main>${inner}</main>${COMMON_JS}</body></html>`;
 }
@@ -218,7 +229,7 @@ export function appLayout(env, { title, active, account, body, plans }) {
   const item = (key, href, icon, text) => `<a href="${href}" class="${active === key ? 'on' : ''}">${ICONS[icon]}${text}</a>`;
   const isPro = account.plan === 'pro';
   const up = isPro ? '' : `<div class="up"><b>Go unlimited</b><p class="small muted" style="margin:4px 0 10px">Pro: unlimited clicks for $${plans.pro.price}/month.</p><a class="btn small block" href="/app/billing">Upgrade to Pro</a></div>`;
-  return `${head(env, { title, noindex: true })}<body>
+  return `${head(env, { title, noindex: true })}<body>${gtmBody(env)}
 <div class="mtop"><a class="logo" href="/app">${LOGO_SVG}${b}</a><button class="btn ghost small" onclick="document.querySelector('.side').classList.toggle('open')">Menu</button></div>
 <div class="app"><aside class="side"><a class="logo" href="/app">${LOGO_SVG}${b}</a>
 <div class="ws"><span class="small muted">Workspace</span><b>${esc(account.name)}</b><span class="badge ${isPro ? 'brand' : ''}" style="margin-top:6px">${isPro ? 'Pro plan' : 'Free plan'}</span></div>

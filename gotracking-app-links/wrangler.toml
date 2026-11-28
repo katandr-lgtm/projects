@@ -21,6 +21,7 @@ crons = ["0 9 * * *"]
 
 [vars]
 BRAND_NAME = "GoTracking"
+GTM_ID = "GTM-MZFHCV5X"
 PUBLIC_ORIGIN = "https://go.gotracking.cc"
 LEGAL_NAME = "Vertex Digital Forge, LLC"
 SUPPORT_EMAIL = "support@gotracking.cc"
