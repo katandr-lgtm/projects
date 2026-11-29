@@ -160,6 +160,7 @@ const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link r
 const COMMON_JS = `<script>
 document.addEventListener('click',function(e){var b=e.target.closest('[data-copy]');if(!b)return;e.preventDefault();navigator.clipboard.writeText(b.getAttribute('data-copy')).then(function(){var t=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=t},1200)})});
 document.addEventListener('click',function(e){var c=e.target.closest('[data-cta]');if(!c)return;window.dataLayer=window.dataLayer||[];window.dataLayer.push({event:'cta_click',cta_name:c.getAttribute('data-cta'),cta_location:c.getAttribute('data-cta-loc')||'',cta_url:c.getAttribute('href')||''});});
+(function(){try{var q=new URLSearchParams(location.search),ev=q.get('ev');if(ev!=='sign_up'&&ev!=='purchase')return;window.dataLayer=window.dataLayer||[];window.dataLayer.push(ev==='purchase'?{event:'purchase',value:10,currency:'USD',plan:'pro'}:{event:'sign_up',method:'email'});q.delete('ev');history.replaceState(null,'',location.pathname+(q.toString()?'?'+q:'')+location.hash);}catch(e){}})();
 document.addEventListener('submit',function(e){var m=e.target.getAttribute('data-confirm');if(m&&!confirm(m))e.preventDefault();});
 </script>`;
 

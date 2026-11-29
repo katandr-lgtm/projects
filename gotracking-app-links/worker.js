@@ -685,7 +685,8 @@ async function handleSignup(request, env, url) {
     `<p>Hi ${esc(name)},</p><p>Your account is ready. Create your first link in the dashboard: paste your Amazon Attribution link and share the short link in your ads and posts.</p><p><a href="${base}/app">Open your dashboard</a></p><p>Your links look like ${esc(base)}/${esc(slug)}/abc123. The Free plan includes ${fmt(PLANS.free.clickLimit)} clicks per month.</p>`);
   if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `New signup: ${slug}`, `<p>${esc(name)} (${esc(email)}) signed up.</p>`);
 
-  const next = f.plan === 'pro' ? '/app/billing?upgrade=1' : '/app?ok=' + encodeURIComponent('Welcome! Your workspace is ready. Start by creating your first link.');
+  // ev=sign_up lets the page tell Google Tag Manager that a new account was created (see COMMON_JS).
+  const next = f.plan === 'pro' ? '/app/billing?upgrade=1&ev=sign_up' : '/app?ev=sign_up&ok=' + encodeURIComponent('Welcome! Your workspace is ready. Start by creating your first link.');
   return redirect(next, { 'Set-Cookie': await makeSession(env, r) });
 }
 
@@ -1177,7 +1178,7 @@ async function checkout(request, env, account) {
       mode: 'subscription',
       'line_items[0][price]': env.STRIPE_PRICE_PRO,
       'line_items[0][quantity]': 1,
-      success_url: `${base}/app/billing?ok=${encodeURIComponent('Thank you! You are on Pro now.')}`,
+      success_url: `${base}/app/billing?ev=purchase&ok=${encodeURIComponent('Thank you! You are on Pro now.')}`,
       cancel_url: `${base}/app/billing`,
       client_reference_id: account.id,
       customer: account.stripe_customer_id || undefined,
