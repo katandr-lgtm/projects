@@ -10,10 +10,10 @@ function plansBlock(env, user) {
   return `<div class="plans">
 <div class="plan"><h3>Free</h3><div class="price">$0<span> forever</span></div><p class="muted">For brands testing social traffic.</p>
 <ul><li>${ck}Unlimited links</li><li>${ck}${fmt(PLANS.free.clickLimit)} clicks per month</li><li>${ck}Opens the Amazon app on iPhone and Android</li><li>${ck}Amazon Attribution tags kept</li><li>${ck}Click stats by app, device and country</li><li>${ck}All ${Object.keys(MARKETPLACES).length} Amazon marketplaces</li></ul>
-<a class="btn ghost lg block" href="${user ? '/app' : '/signup'}">${user ? 'Open workspace' : 'Create free account'}</a></div>
+<a class="btn ghost lg block" href="${user ? '/app' : '/signup'}" data-cta="${user ? 'open_workspace' : 'create_account'}" data-cta-loc="pricing_free">${user ? 'Open workspace' : 'Create free account'}</a></div>
 <div class="plan featured"><span class="pop">Most popular</span><h3>Pro</h3><div class="price">$${PLANS.pro.price}<span> / month</span></div><p class="muted">For brands running ads and creators.</p>
 <ul><li>${ck}Everything in Free</li><li>${ck}<b>Unlimited clicks</b></li><li>${ck}Priority email support</li><li>${ck}Cancel any time, links keep working</li></ul>
-<a class="btn lg block" href="${user ? start : '/signup?plan=pro'}">Start with Pro</a></div></div>
+<a class="btn lg block" href="${user ? start : '/signup?plan=pro'}" data-cta="start_pro" data-cta-loc="pricing_pro">Start with Pro</a></div></div>
 <p class="center small muted" style="margin-top:20px">Over ${fmt(PLANS.free.clickLimit)} clicks on Free? Your links keep working and we email you to upgrade. Prices in USD.</p>`;
 }
 
@@ -42,7 +42,7 @@ export function homePage(env, { user = false } = {}) {
 <span class="eyebrow">${ICONS.shield} Amazon Ads partner · Built for the Brand Referral Bonus</span>
 <h1>Turn social traffic into <em>Amazon sales</em> that earn you a bonus</h1>
 <p class="lead">${b} deep links open the Amazon app straight from Instagram, TikTok and Facebook, where shoppers are already signed in. Your Amazon Attribution tags stay intact, so every sale counts toward your Brand Referral Bonus.</p>
-<div class="ctas"><a class="btn lg" href="${user ? '/app' : '/signup'}">${user ? 'Open your workspace' : 'Create free account'}</a><a class="btn ghost lg" href="#how">See how it works</a></div>
+<div class="ctas"><a class="btn lg" href="${user ? '/app' : '/signup'}" data-cta="${user ? 'open_workspace' : 'create_account'}" data-cta-loc="hero">${user ? 'Open your workspace' : 'Create free account'}</a><a class="btn ghost lg" href="#how" data-cta="see_how_it_works" data-cta-loc="hero">See how it works</a></div>
 <div class="trust"><span>${ck}Free forever up to ${fmt(PLANS.free.clickLimit)} clicks</span><span>${ck}No credit card</span><span>${ck}Ready in 2 minutes</span></div>
 </div>
 <div><div class="phone"><div class="screen"><div class="bar1"><i></i></div>
@@ -125,7 +125,7 @@ ${faqBlock(env)}</div></section>
 
 <section class="s" style="padding-top:0"><div class="wrap"><div class="band">
 <h2>Stop losing the bonus on social traffic</h2><p>Create your first deep link in two minutes. Free forever up to ${fmt(PLANS.free.clickLimit)} clicks a month.</p>
-<a class="btn lg" href="${user ? '/app' : '/signup'}">${user ? 'Open your workspace' : 'Create free account'}</a></div></div></section>`;
+<a class="btn lg" href="${user ? '/app' : '/signup'}" data-cta="${user ? 'open_workspace' : 'create_account'}" data-cta-loc="bottom_band">${user ? 'Open your workspace' : 'Create free account'}</a></div></div></section>`;
   return siteLayout(env, {
     title: 'Amazon app deep links for the Brand Referral Bonus',
     description: `${brandName(env)} creates deep links that open the Amazon app from Instagram, TikTok and Facebook and keep your Amazon Attribution tags, so sales count toward your Brand Referral Bonus. Free up to ${fmt(PLANS.free.clickLimit)} clicks a month.`,
@@ -171,7 +171,7 @@ export function guidePage(env, { user = false } = {}) {
 <li>Try add-to-cart links for promotions. The shopper lands with your product already in the cart.</li>
 <li>Test every new link on your own phone from inside Instagram or TikTok before the campaign starts.</li>
 </ul>
-<p style="margin-top:30px"><a class="btn lg" href="${user ? '/app' : '/signup'}">Create your first deep link</a></p>
+<p style="margin-top:30px"><a class="btn lg" href="${user ? '/app' : '/signup'}" data-cta="${user ? 'open_workspace' : 'create_account'}" data-cta-loc="guide">Create your first deep link</a></p>
 <p class="small muted" style="margin-top:30px">Program details, rates and eligibility are set by Amazon and can change. Always check the current terms in Seller Central.</p>
 </div></div></section>`;
   return siteLayout(env, { title: 'Amazon Brand Referral Bonus guide', description: 'What the Amazon Brand Referral Bonus is, why social traffic often misses it, and how to set up Amazon Attribution links that count.', path: '/brand-referral-bonus', body, user });

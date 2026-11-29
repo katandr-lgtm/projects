@@ -159,6 +159,7 @@ const FONT = '<link rel="preconnect" href="https://fonts.googleapis.com"><link r
 
 const COMMON_JS = `<script>
 document.addEventListener('click',function(e){var b=e.target.closest('[data-copy]');if(!b)return;e.preventDefault();navigator.clipboard.writeText(b.getAttribute('data-copy')).then(function(){var t=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=t},1200)})});
+document.addEventListener('click',function(e){var c=e.target.closest('[data-cta]');if(!c)return;window.dataLayer=window.dataLayer||[];window.dataLayer.push({event:'cta_click',cta_name:c.getAttribute('data-cta'),cta_location:c.getAttribute('data-cta-loc')||'',cta_url:c.getAttribute('href')||''});});
 document.addEventListener('submit',function(e){var m=e.target.getAttribute('data-confirm');if(m&&!confirm(m))e.preventDefault();});
 </script>`;
 
@@ -191,8 +192,8 @@ ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" hr
 function siteNav(env, user) {
   const b = esc(brandName(env));
   const act = user
-    ? '<a class="btn" href="/app">Open workspace</a>'
-    : '<a class="login" href="/login">Log in</a><a class="btn" href="/signup">Start free</a>';
+    ? '<a class="btn" href="/app" data-cta="open_workspace" data-cta-loc="header">Open workspace</a>'
+    : '<a class="login" href="/login" data-cta="log_in" data-cta-loc="header">Log in</a><a class="btn" href="/signup" data-cta="start_free" data-cta-loc="header">Start free</a>';
   return `<header class="nav"><div class="wrap"><a class="logo" href="/">${LOGO_SVG}${b}</a>
 <nav class="links"><a href="/#how">How it works</a><a href="/#features">Features</a><a href="/pricing">Pricing</a><a href="/brand-referral-bonus">Brand Referral Bonus</a></nav>
 <div class="act">${act}</div></div></header>`;
