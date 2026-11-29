@@ -14,6 +14,7 @@ import { PLANS, MARKETPLACES } from './config.js';
 import { esc, fmt, appLayout, plainLayout, ICONS, FAVICON_SVG } from './ui.js';
 import qrcode from 'qrcode-generator';
 import { homePage, pricingPage, guidePage, termsPage, privacyPage, sitemapXml } from './site.js';
+import { urlgeniusPage, instagramPage, tiktokPage } from './seo.js';
 
 // ---------------------------------------------------------------------------
 // Settings you may want to change
@@ -41,7 +42,7 @@ const RESERVED = new Set([
   'app', 'owner', 'login', 'logout', 'signup', 'forgot', 'reset', 'stripe', 'api', 'static', 'assets',
   'www', 'admin', 'pricing', 'terms', 'privacy', 'help', 'support', 'billing', 'about', 'blog', 'docs',
   'favicon.ico', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'brand-referral-bonus', 'features', 'contact',
-  'l', 'go', 'link', 'links',
+  'l', 'go', 'link', 'links', 'demo', 'urlgenius-alternative', 'amazon-deep-link-instagram', 'amazon-deep-link-tiktok',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -1356,7 +1357,16 @@ async function route(request, env, ctx) {
 
   if (path === '/stripe/webhook' && method === 'POST') return stripeWebhook(request, env);
 
-  const pub = { '/': homePage, '/pricing': pricingPage, '/brand-referral-bonus': guidePage, '/terms': termsPage, '/privacy': privacyPage };
+  // Public demo link for the "Try it on your phone" block: behaves like a customer link, logs nothing.
+  if (path === '/demo') {
+    const client = detectClient(request.headers.get('User-Agent') || '');
+    const dest = 'https://www.amazon.com/';
+    if (client.bot || client.os === 'desktop') return new Response(null, { status: 302, headers: { Location: '/#demo', 'Cache-Control': 'no-store' } });
+    if (client.os === 'android' && !client.inApp) return new Response(null, { status: 302, headers: { Location: buildAppLinks(dest).android, 'Cache-Control': 'no-store' } });
+    return html(openPage(env, dest, client), 200, { 'Cache-Control': 'no-store' });
+  }
+  const pub = { '/': homePage, '/pricing': pricingPage, '/brand-referral-bonus': guidePage, '/terms': termsPage, '/privacy': privacyPage,
+    '/urlgenius-alternative': urlgeniusPage, '/amazon-deep-link-instagram': instagramPage, '/amazon-deep-link-tiktok': tiktokPage };
   if (pub[path] && (method === 'GET' || method === 'HEAD')) {
     const user = Boolean(getCookie(request, 'gt_s'));
     return html(pub[path](env, { user }));

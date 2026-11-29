@@ -125,6 +125,8 @@ section.s{padding:84px 0}section.s.alt{background:var(--soft)}
 .faq summary::-webkit-details-marker{display:none}.faq summary:after{content:'+';font-size:22px;color:var(--muted);line-height:1}.faq details[open] summary:after{content:'\\2212'}.faq details p{color:var(--muted);margin:12px 0 0}
 .band{background:linear-gradient(135deg,#1e1452,#5b3df5);color:#fff;border-radius:24px;padding:56px 40px;text-align:center}.band h2{font-size:36px}.band p{opacity:.85;font-size:18px;max-width:600px;margin:0 auto 26px}
 .band .btn{background:#fff;color:#1e1452}.band .btn:hover{background:#efebff}
+.demo{display:grid;grid-template-columns:240px 1fr;gap:40px;align-items:center;background:var(--card);border:2px solid var(--brand);border-radius:24px;padding:36px;max-width:980px;margin:0 auto;box-shadow:var(--shadow)}.demo h2{font-size:32px;letter-spacing:-.03em;margin:6px 0 12px}.demo p{color:var(--muted)}.demo-qr{background:#fff;border-radius:16px;padding:12px}.demo-qr svg{display:block;width:100%;height:auto}.demo-btn{display:none}
+@media (max-width:760px){.demo{grid-template-columns:1fr;padding:24px;text-align:center}.demo-qr{display:none}.demo-btn{display:block}.demo h2{font-size:26px}}
 .prose{max-width:760px;margin:0 auto}.prose h2{font-size:26px;margin-top:40px}.prose h3{margin-top:26px}.prose p,.prose li{color:var(--muted);font-size:17px}.prose li{margin:6px 0}.prose b{color:var(--ink)}
 .page-hero{padding:64px 0 30px;text-align:center}.page-hero h1{font-size:46px;letter-spacing:-.035em}.page-hero p{font-size:19px;color:var(--muted);max-width:640px;margin:0 auto}
 footer.site{border-top:1px solid var(--line);padding:56px 0 40px;margin-top:40px;color:var(--muted);font-size:14px}
@@ -206,7 +208,7 @@ function siteFooter(env) {
   return `<footer class="site"><div class="wrap"><div class="cols">
 <div><a class="logo" href="/">${LOGO_SVG}${b}</a><p style="margin-top:12px;max-width:320px">Deep links for Amazon brands. Open the Amazon app, keep your Attribution tags, earn your Brand Referral Bonus.</p></div>
 <div><h4>Product</h4><a href="/#how">How it works</a><a href="/#features">Features</a><a href="/pricing">Pricing</a><a href="/signup" data-cta="create_account" data-cta-loc="footer">Create account</a></div>
-<div><h4>Resources</h4><a href="/brand-referral-bonus">Brand Referral Bonus guide</a><a href="/#faq">FAQ</a>${support}</div>
+<div><h4>Resources</h4><a href="/brand-referral-bonus">Brand Referral Bonus guide</a><a href="/amazon-deep-link-instagram">Deep links for Instagram</a><a href="/amazon-deep-link-tiktok">Deep links for TikTok</a><a href="/urlgenius-alternative">URLgenius alternative</a><a href="/#faq">FAQ</a>${support}</div>
 <div><h4>Company</h4><a href="${esc(env.TERMS_URL || '/terms')}">Terms of Service</a><a href="${esc(env.PRIVACY_URL || '/privacy')}">Privacy Policy</a><a href="/login">Log in</a></div>
 </div><div class="legal">&copy; ${new Date().getUTCFullYear()} ${b}. ${b} is an Amazon Ads partner. We are an independent service provider and are not affiliated with or endorsed by Amazon. Amazon, Amazon Ads, and all related logos are trademarks of Amazon.com, Inc., or its affiliates.</div></div></footer>`;
 }

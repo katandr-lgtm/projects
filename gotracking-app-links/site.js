@@ -2,6 +2,7 @@
 
 import { PLANS, MARKETPLACES } from './config.js';
 import { esc, fmt, brandName, publicHost, siteLayout, ICONS } from './ui.js';
+import { demoBlock, SEO_PATHS } from './seo.js';
 
 const ck = ICONS.check;
 
@@ -72,6 +73,7 @@ export function homePage(env, { user = false } = {}) {
 <div class="st"><h3>Share it anywhere</h3><p>Ads, bios, stories, influencer posts, emails, QR codes. On phones it opens the Amazon app, on computers the Amazon website.</p><span class="mono">Amazon app opens · tag kept ✓</span></div>
 </div></div></section>
 
+${demoBlock(env, 'home')}
 <section class="s" id="features"><div class="wrap">
 <div class="s-head"><div class="kicker">Features</div><h2>Everything a brand needs, nothing it doesn't</h2></div>
 <div class="cols3">
@@ -223,6 +225,6 @@ export function privacyPage(env) {
 
 export function sitemapXml(env) {
   const site = (env.PUBLIC_ORIGIN || 'https://go.gotracking.cc').replace(/\/+$/, '');
-  const urls = ['/', '/pricing', '/brand-referral-bonus', '/signup', '/terms', '/privacy'];
+  const urls = ['/', '/pricing', '/brand-referral-bonus', ...SEO_PATHS, '/signup', '/terms', '/privacy'];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${site}${u}</loc></url>`).join('')}</urlset>`;
 }
