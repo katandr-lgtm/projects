@@ -204,7 +204,7 @@ function siteFooter(env) {
   const support = env.SUPPORT_EMAIL ? `<a href="mailto:${esc(env.SUPPORT_EMAIL)}">${esc(env.SUPPORT_EMAIL)}</a>` : '';
   return `<footer class="site"><div class="wrap"><div class="cols">
 <div><a class="logo" href="/">${LOGO_SVG}${b}</a><p style="margin-top:12px;max-width:320px">Deep links for Amazon brands. Open the Amazon app, keep your Attribution tags, earn your Brand Referral Bonus.</p></div>
-<div><h4>Product</h4><a href="/#how">How it works</a><a href="/#features">Features</a><a href="/pricing">Pricing</a><a href="/signup">Create account</a></div>
+<div><h4>Product</h4><a href="/#how">How it works</a><a href="/#features">Features</a><a href="/pricing">Pricing</a><a href="/signup" data-cta="create_account" data-cta-loc="footer">Create account</a></div>
 <div><h4>Resources</h4><a href="/brand-referral-bonus">Brand Referral Bonus guide</a><a href="/#faq">FAQ</a>${support}</div>
 <div><h4>Company</h4><a href="${esc(env.TERMS_URL || '/terms')}">Terms of Service</a><a href="${esc(env.PRIVACY_URL || '/privacy')}">Privacy Policy</a><a href="/login">Log in</a></div>
 </div><div class="legal">&copy; ${new Date().getUTCFullYear()} ${b}. ${b} is an Amazon Ads partner. We are an independent service provider and are not affiliated with or endorsed by Amazon. Amazon, Amazon Ads, and all related logos are trademarks of Amazon.com, Inc., or its affiliates.</div></div></footer>`;
@@ -229,7 +229,7 @@ export function appLayout(env, { title, active, account, body, plans }) {
   const b = esc(brandName(env));
   const item = (key, href, icon, text) => `<a href="${href}" class="${active === key ? 'on' : ''}">${ICONS[icon]}${text}</a>`;
   const isPro = account.plan === 'pro';
-  const up = isPro ? '' : `<div class="up"><b>Go unlimited</b><p class="small muted" style="margin:4px 0 10px">Pro: unlimited clicks for $${plans.pro.price}/month.</p><a class="btn small block" href="/app/billing">Upgrade to Pro</a></div>`;
+  const up = isPro ? '' : `<div class="up"><b>Go unlimited</b><p class="small muted" style="margin:4px 0 10px">Pro: unlimited clicks for $${plans.pro.price}/month.</p><a class="btn small block" href="/app/billing" data-cta="upgrade_pro" data-cta-loc="workspace_sidebar">Upgrade to Pro</a></div>`;
   return `${head(env, { title, noindex: true })}<body>${gtmBody(env)}
 <div class="mtop"><a class="logo" href="/app">${LOGO_SVG}${b}</a><button class="btn ghost small" onclick="document.querySelector('.side').classList.toggle('open')">Menu</button></div>
 <div class="app"><aside class="side"><a class="logo" href="/app">${LOGO_SVG}${b}</a>

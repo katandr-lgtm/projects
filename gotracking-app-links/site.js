@@ -96,7 +96,7 @@ export function homePage(env, { user = false } = {}) {
 <p>Possible bonus per year</p><div class="big" id="bonus">$6,000</div>
 <p style="margin-top:18px">${b} Pro costs <b>$${PLANS.pro.price * 12} per year</b>.</p>
 <p id="ratio" style="font-size:18px;font-weight:700;opacity:1"></p>
-<a class="btn" style="background:#fff;color:#1e1452;margin-top:8px" href="${user ? '/app' : '/signup'}">Start earning it</a>
+<a class="btn" style="background:#fff;color:#1e1452;margin-top:8px" href="${user ? '/app' : '/signup'}" data-cta="${user ? 'open_workspace' : 'create_account'}" data-cta-loc="calculator">Start earning it</a>
 </div></div>
 <script>(function(){var s=document.getElementById('sales'),r=document.getElementById('rate');function f(n){return '$'+Math.round(n).toLocaleString('en-US')}
 function u(){var v=+s.value,y=v*(+r.value)*12;document.getElementById('salesv').textContent=f(v);document.getElementById('bonus').textContent=f(y);document.getElementById('ratio').textContent='That is '+Math.round(y/${PLANS.pro.price * 12})+'x what you pay us.'}

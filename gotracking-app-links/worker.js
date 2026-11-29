@@ -1034,7 +1034,7 @@ async function billingPage(env, request, url, account) {
   const freeUsage = isPro ? '' : `<div style="margin-bottom:18px"><div class="small muted">Clicks this month: <b style="color:var(--ink)">${fmt(clicks)}</b> of ${fmt(PLANS.free.clickLimit)}</div><div class="bar" style="margin-top:6px"><i style="width:${pct}%"></i></div>
 <div class="small ${clicks >= PLANS.free.clickLimit ? 'warn' : 'muted'}" style="margin-top:6px">${clicks >= PLANS.free.clickLimit ? 'You passed the Free limit. Your links keep working.' : 'Resets on the 1st of each month.'}</div></div>`;
   const freeBottom = isPro ? '' : (can
-    ? `<form method="post" action="/app/billing/checkout"><button class="btn lg block">Upgrade to Pro, $${PLANS.pro.price}/month</button></form>`
+    ? `<form method="post" action="/app/billing/checkout"><button class="btn lg block" data-cta="checkout_pro" data-cta-loc="billing_free_column">Upgrade to Pro, $${PLANS.pro.price}/month</button></form>`
     : `<p class="muted small">Online payment opens soon. To get Pro now, write to ${support}.</p>`);
 
   const proUsage = isPro ? `<div style="margin-bottom:18px" class="small muted">Clicks this month: <b style="color:var(--ink)">${fmt(clicks)}</b>, unlimited</div>` : '';
@@ -1042,7 +1042,7 @@ async function billingPage(env, request, url, account) {
     ? (account.stripe_customer_id
       ? `<form method="post" action="/app/billing/portal"><button class="btn ghost lg block">Manage billing</button></form><p class="small muted center" style="margin:8px 0 0">Update your card, download invoices or cancel.</p>`
       : '<p class="small muted">Pro was given to your account by our team.</p>')
-    : (can ? `<form method="post" action="/app/billing/checkout"><button class="btn lg block">Upgrade to Pro</button></form><p class="small muted center" style="margin:8px 0 0">Secure payment by Stripe. Cancel any time.</p>` : '');
+    : (can ? `<form method="post" action="/app/billing/checkout"><button class="btn lg block" data-cta="checkout_pro" data-cta-loc="billing_pro_column">Upgrade to Pro</button></form><p class="small muted center" style="margin:8px 0 0">Secure payment by Stripe. Cancel any time.</p>` : '');
 
   const body = `${flash(url)}${upgradeNote}
 <div class="ph"><div><h1>Plan and billing</h1><p class="muted">Your plan, usage and payments.</p></div></div>
