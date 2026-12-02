@@ -325,6 +325,19 @@ async function form(request) {
 // Database
 // ---------------------------------------------------------------------------
 
+const EVENTS_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    detail TEXT,
+    device TEXT,
+    country TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS events_account_ts ON events(account_id, ts)`,
+];
+
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -386,6 +399,7 @@ const SCHEMA = [
     account_id INTEGER NOT NULL,
     expires INTEGER NOT NULL
   )`,
+  ...EVENTS_SCHEMA,
 ];
 
 let schemaReady = false;
@@ -395,6 +409,51 @@ async function ensureSchema(env) {
   if (!env.DB) throw new Error('The D1 database is not connected (binding DB).');
   await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
   schemaReady = true;
+}
+
+// ---------------------------------------------------------------------------
+// Customer activity log (for the owner dashboard only)
+// ---------------------------------------------------------------------------
+
+const EVENT_NAMES = {
+  signup: 'Signed up',
+  login: 'Logged in',
+  login_failed: 'Wrong password at login',
+  forgot: 'Asked for a password reset',
+  reset: 'Reset the password',
+  view: 'Opened page',
+  link_created: 'Created a link',
+  link_error: 'Could not create a link',
+  link_updated: 'Changed a link',
+  link_toggled: 'Turned a link on or off',
+  link_deleted: 'Deleted a link',
+  csv_export: 'Exported links (CSV)',
+  qr_download: 'Downloaded a QR code',
+  checkout_started: 'Opened the payment page',
+  checkout_error: 'Payment page failed to open',
+  portal_opened: 'Opened billing management',
+  subscription: 'Subscription changed',
+  profile_updated: 'Changed profile',
+  password_changed: 'Changed password',
+  email: 'Email sent to customer',
+};
+
+function eventContext(request) {
+  if (!request) return {};
+  const c = detectClient(request.headers.get('User-Agent') || '');
+  return { device: c.os || '', country: (request.cf && request.cf.country) || '' };
+}
+
+// Records one thing a customer did. Never breaks the page if it fails.
+async function logEvent(env, accountId, type, detail = '', request = null) {
+  if (!accountId || !env.DB) return;
+  try {
+    const cx = eventContext(request);
+    await env.DB.prepare('INSERT INTO events (account_id, ts, type, detail, device, country) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(accountId, now(), type, String(detail || '').slice(0, 300), cx.device || null, cx.country || null).run();
+  } catch (e) {
+    console.log('event log failed', e && e.message);
+  }
 }
 
 async function accountById(env, id) {
@@ -469,6 +528,54 @@ async function sendEmail(env, to, subject, bodyHtml) {
 }
 
 // Send each notice at most once per account per month.
+// Onboarding emails. Short, plain, one clear next step each.
+export function welcomeEmail(env, base, name, slug) {
+  const b = esc(brand(env));
+  return {
+    subject: `Welcome to ${brand(env)}: create your first link in 2 minutes`,
+    html: `<p>Hi ${esc(name)},</p>
+<p>Your ${b} account is ready. Here is how to get your first link working:</p>
+<p><b>1. Copy your Amazon Attribution link.</b><br>In Amazon Attribution, create a tag for your channel (for example "Instagram"), choose your product or Brand Store page, and copy the click-through URL. It looks like this:<br><span style="font-family:monospace;font-size:13px;color:#555">https://www.amazon.com/dp/B0XXXXXXXX?maas=maas_adg_...&amp;ref_=aa_maas&amp;tag=maas</span></p>
+<p><b>2. Paste it in ${b}.</b><br>Open <a href="${base}/app/links">Links</a>, paste the full URL and click Create. Please paste the full amazon.com URL, not a short amzn.to link.</p>
+<p><b>3. Share your short link.</b><br>You get a link like <b>${esc(base.replace(/^https?:\/\//, ''))}/${esc(slug)}/abc123</b>. Put it in your bio, ads, posts or DMs. On a phone it opens the Amazon app, and the Attribution tag stays on, so sales count toward your Brand Referral Bonus.</p>
+<p>Tip: send the link to yourself in Instagram or WhatsApp and tap it to test.</p>
+<p><a href="${base}/app/links" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Create my first link</a></p>
+<p>The Free plan includes ${fmt(PLANS.free.clickLimit)} clicks per month. Need help? Just reply to this email.</p>`,
+  };
+}
+
+export function firstLinkReminderEmail(env, base, name) {
+  const b = esc(brand(env));
+  return {
+    subject: 'Need a hand with your first link?',
+    html: `<p>Hi ${esc(name)},</p>
+<p>You signed up for ${b} but have not created a link yet. It takes about 2 minutes:</p>
+<ol><li>Copy the click-through URL from Amazon Attribution (or any amazon.com product or Brand Store link).</li>
+<li>Paste it on the <a href="${base}/app/links">Links</a> page and click Create.</li>
+<li>Share the short link in your bio, ads or DMs.</li></ol>
+<p>Not sure where to find the Attribution link? <a href="${base}/app/help#attribution">Here is a short guide</a>, or reply to this email and we will help you set it up.</p>
+<p><a href="${base}/app/links" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Create my first link</a></p>`,
+  };
+}
+
+// Once, about a day after signup (daily cron, signups from the last 3 days), to customers who still have no link.
+async function sendFirstLinkReminders(env) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return;
+  const base = (env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
+  if (!base) return;
+  const res = await env.DB.prepare(`SELECT a.id, a.name, a.email FROM accounts a
+    WHERE a.status = 'active' AND a.created_at < ? AND a.created_at > ?
+      AND NOT EXISTS (SELECT 1 FROM links l WHERE l.account_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM notices n WHERE n.account_id = a.id AND n.kind = 'first_link_reminder')
+    LIMIT 200`).bind(now() - 20 * 3600000, now() - 3 * 86400000).all();
+  for (const a of res.results || []) {
+    await env.DB.prepare(`INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, 'once', 'first_link_reminder')`).bind(a.id).run();
+    const m = firstLinkReminderEmail(env, base, a.name);
+    const ok = await sendEmail(env, a.email, m.subject, m.html);
+    await logEvent(env, a.id, 'email', `first link reminder ${ok ? 'sent' : 'NOT sent'}`);
+  }
+}
+
 async function noticeOnce(env, accountId, kind) {
   const r = await env.DB.prepare('INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, ?, ?)')
     .bind(accountId, monthKey(), kind).run();
@@ -682,9 +789,10 @@ async function handleSignup(request, env, url) {
     .bind(slug, name, email, passHash, now()).first();
 
   const base = origin(env, request);
-  await sendEmail(env, email, `Welcome to ${brand(env)}`,
-    `<p>Hi ${esc(name)},</p><p>Your account is ready. Create your first link in the dashboard: paste your Amazon Attribution link and share the short link in your ads and posts.</p><p><a href="${base}/app">Open your dashboard</a></p><p>Your links look like ${esc(base)}/${esc(slug)}/abc123. The Free plan includes ${fmt(PLANS.free.clickLimit)} clicks per month.</p>`);
+  const welcome = welcomeEmail(env, base, name, slug);
+  const welcomed = await sendEmail(env, email, welcome.subject, welcome.html);
   if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `New signup: ${slug}`, `<p>${esc(name)} (${esc(email)}) signed up.</p>`);
+  await logEvent(env, r.id, 'signup', [f.plan === 'pro' ? 'chose Pro on the signup page' : '', welcomed ? 'welcome email sent' : 'welcome email NOT sent'].filter(Boolean).join(', '), request);
 
   // ev=sign_up lets the page tell Google Tag Manager that a new account was created (see COMMON_JS).
   const next = f.plan === 'pro' ? '/app/billing?upgrade=1&ev=sign_up' : '/app?ev=sign_up&ok=' + encodeURIComponent('Welcome! Your workspace is ready. Start by creating your first link.');
@@ -696,8 +804,10 @@ async function handleLogin(request, env) {
   const email = String(f.email || '').trim().toLowerCase();
   const account = await env.DB.prepare('SELECT * FROM accounts WHERE email = ?').bind(email).first();
   if (!account || !(await checkPassword(String(f.password || ''), account.pass_hash))) {
+    if (account) await logEvent(env, account.id, 'login_failed', '', request);
     return back('/login', { err: 'Wrong email or password.' });
   }
+  await logEvent(env, account.id, 'login', '', request);
   return redirect('/app', { 'Set-Cookie': await makeSession(env, account) });
 }
 
@@ -712,6 +822,7 @@ async function handleForgot(request, env) {
     const link = `${origin(env, request)}/reset?token=${token}`;
     await sendEmail(env, account.email, 'Reset your password',
       `<p>Hi ${esc(account.name)},</p><p>Use this link to choose a new password. It works for ${CONFIG.resetHours} hours.</p><p><a href="${link}">Choose a new password</a></p><p>If you did not ask for this, ignore this email.</p>`);
+    await logEvent(env, account.id, 'forgot', '', request);
   }
   return back('/forgot', { ok: 'If this email has an account, a reset link is on its way.' });
 }
@@ -730,6 +841,7 @@ async function handleReset(request, env) {
     env.DB.prepare('DELETE FROM resets WHERE account_id = ?').bind(r.account_id),
   ]);
   const account = await accountById(env, r.account_id);
+  await logEvent(env, r.account_id, 'reset', '', request);
   return redirect('/app?ok=' + encodeURIComponent('Password changed.'), { 'Set-Cookie': await makeSession(env, account) });
 }
 
@@ -929,6 +1041,7 @@ async function createLink(request, env, account) {
   try {
     parsed = await parseDestination(f.url, f.cart === '1');
   } catch (e) {
+    await logEvent(env, account.id, 'link_error', `${e.message} | pasted: ${String(f.url || '').trim().slice(0, 200)}`, request);
     return back('/app/links', { err: e.message });
   }
   const label = String(f.label || '').trim().slice(0, 80) || null;
@@ -943,6 +1056,7 @@ async function createLink(request, env, account) {
     try {
       const r = await env.DB.prepare('INSERT INTO links (account_id, code, dest_url, kind, market, label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id')
         .bind(account.id, c, parsed.url, parsed.kind, parsed.market, label, now()).first();
+      await logEvent(env, account.id, 'link_created', `/${c} ${parsed.kind} ${parsed.market}${parsed.hasAttribution ? ' with Attribution tag' : ' without Attribution tag'}`, request);
       const msg = parsed.hasAttribution ? 'Link created.' : 'Link created. Note: it has no Amazon Attribution tag, so sales will not count toward the Brand Referral Bonus.';
       return back('/app/links', { ok: msg, new: r.id });
     } catch (e) {
@@ -994,9 +1108,13 @@ async function updateLink(request, env, account, linkId) {
   const link = await env.DB.prepare('SELECT * FROM links WHERE id = ? AND account_id = ?').bind(linkId, account.id).first();
   if (!link) return back('/app/links', { err: 'Link not found.' });
   let parsed;
-  try { parsed = await parseDestination(f.url, false); } catch (e) { return back(`/app/links/${linkId}`, { err: e.message }); }
+  try { parsed = await parseDestination(f.url, false); } catch (e) {
+    await logEvent(env, account.id, 'link_error', `editing /${link.code}: ${e.message} | pasted: ${String(f.url || '').trim().slice(0, 200)}`, request);
+    return back(`/app/links/${linkId}`, { err: e.message });
+  }
   await env.DB.prepare('UPDATE links SET dest_url = ?, kind = ?, market = ?, label = ? WHERE id = ?')
     .bind(parsed.url, parsed.kind, parsed.market, String(f.label || '').trim().slice(0, 80) || null, link.id).run();
+  await logEvent(env, account.id, 'link_updated', `/${link.code}`, request);
   return back(`/app/links/${linkId}`, { ok: 'Saved. The short link now goes to the new destination.' });
 }
 
@@ -1094,6 +1212,7 @@ async function updateProfile(request, env, account) {
     if (taken) return back('/app/settings', { err: 'This email is used by another account.' });
   }
   await env.DB.prepare('UPDATE accounts SET name = ?, email = ? WHERE id = ?').bind(name, email, account.id).run();
+  await logEvent(env, account.id, 'profile_updated', email !== account.email ? 'changed email' : '', request);
   return back('/app/settings', { ok: 'Saved.' });
 }
 
@@ -1104,6 +1223,7 @@ async function changePassword(request, env, account) {
   if (password.length < 8) return back('/app/settings', { err: 'Use a new password with at least 8 characters.' });
   const passHash = await hashPassword(password);
   await env.DB.prepare('UPDATE accounts SET pass_hash = ? WHERE id = ?').bind(passHash, account.id).run();
+  await logEvent(env, account.id, 'password_changed', '', request);
   return redirect('/app/settings?ok=' + encodeURIComponent('Password changed.'), { 'Set-Cookie': await makeSession(env, { ...account, pass_hash: passHash }) });
 }
 
@@ -1119,6 +1239,7 @@ async function deleteAccount(request, env, account) {
     env.DB.prepare('DELETE FROM usage WHERE account_id = ?').bind(id),
     env.DB.prepare('DELETE FROM notices WHERE account_id = ?').bind(id),
     env.DB.prepare('DELETE FROM resets WHERE account_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM events WHERE account_id = ?').bind(id),
     env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(id),
   ]);
   if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `Account deleted: ${account.slug}`, `<p>${esc(account.slug)} (${esc(account.email)}) deleted their account.</p>`);
@@ -1188,8 +1309,10 @@ async function checkout(request, env, account) {
       'subscription_data[metadata][account_id]': account.id,
       'metadata[account_id]': account.id,
     });
+    await logEvent(env, account.id, 'checkout_started', '', request);
     return redirect(s.url);
   } catch (e) {
+    await logEvent(env, account.id, 'checkout_error', e.message, request);
     return back('/app/billing', { err: 'Payment page could not open: ' + e.message });
   }
 }
@@ -1198,6 +1321,7 @@ async function portal(request, env, account) {
   if (!account.stripe_customer_id) return back('/app/billing', { err: 'No billing account yet.' });
   try {
     const s = await stripe(env, 'billing_portal/sessions', { customer: account.stripe_customer_id, return_url: `${origin(env, request)}/app/billing`, configuration: env.STRIPE_PORTAL_CONFIG || undefined });
+    await logEvent(env, account.id, 'portal_opened', '', request);
     return redirect(s.url);
   } catch (e) {
     return back('/app/billing', { err: 'Billing page could not open: ' + e.message });
@@ -1236,6 +1360,7 @@ async function stripeWebhook(request, env) {
       await env.DB.prepare(`UPDATE accounts SET plan = 'pro', sub_status = 'active', stripe_customer_id = ?, stripe_subscription_id = ? WHERE id = ?`)
         .bind(obj.customer, obj.subscription, id).run();
       const a = await accountById(env, id);
+      await logEvent(env, id, 'subscription', 'paid: Pro started');
       if (a) {
         await sendEmail(env, a.email, `You are on ${brand(env)} Pro`, `<p>Hi ${esc(a.name)},</p><p>Thank you! Your Pro plan is active: unlimited clicks on all your links.</p><p><a href="${base}/app">Open your dashboard</a></p>`);
         if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `New Pro client: ${a.slug}`, `<p>${esc(a.slug)} (${esc(a.email)}) started paying.</p>`);
@@ -1250,6 +1375,7 @@ async function stripeWebhook(request, env) {
       const active = !deleted && ACTIVE_STATUSES.has(obj.status);
       await env.DB.prepare('UPDATE accounts SET plan = ?, sub_status = ?, stripe_customer_id = ?, stripe_subscription_id = ? WHERE id = ?')
         .bind(active ? 'pro' : 'free', deleted ? 'canceled' : obj.status, obj.customer, active ? obj.id : null, a.id).run();
+      if ((a.sub_status || '') !== (deleted ? 'canceled' : obj.status)) await logEvent(env, a.id, 'subscription', deleted ? 'canceled' : String(obj.status || ''));
       if (a.plan === 'pro' && !active) {
         await sendEmail(env, a.email, 'Your account is back on the Free plan',
           `<p>Hi ${esc(a.name)},</p><p>Your Pro subscription ended, so your account is on the Free plan now. Your links keep working, with ${fmt(PLANS.free.clickLimit)} clicks per month included.</p><p><a href="${base}/app">Upgrade again any time</a></p>`);
@@ -1260,24 +1386,96 @@ async function stripeWebhook(request, env) {
 }
 
 // ---------------------------------------------------------------------------
-// Owner page
+// Owner page (admin dashboard, protected by OWNER_PASSWORD)
 // ---------------------------------------------------------------------------
 
-async function ownerPage(env, request, url) {
-  if (!(await isOwner(env, request))) {
-    const body = `<div class="card"><h1>Owner</h1>${flash(url)}
+function ago(ms) {
+  if (!ms) return '<span class="muted">never</span>';
+  const s = Math.max(0, Math.round((now() - Number(ms)) / 1000));
+  let t;
+  if (s < 3600) t = `${Math.max(1, Math.round(s / 60))} min ago`;
+  else if (s < 86400) t = `${Math.round(s / 3600)} h ago`;
+  else t = `${Math.round(s / 86400)} d ago`;
+  return `<span title="${new Date(Number(ms)).toISOString().replace('T', ' ').slice(0, 16)} UTC">${t}</span>`;
+}
+
+function fmtTime(ms) {
+  return new Date(Number(ms)).toISOString().replace('T', ' ').slice(0, 16);
+}
+
+function ownerLogin(env, url) {
+  const body = `<div class="card"><h1>Owner</h1>${flash(url)}
 ${env.OWNER_PASSWORD ? '' : '<p class="bad">Set the OWNER_PASSWORD secret first.</p>'}
 <form method="post" action="/owner/login"><label>Password</label><input name="password" type="password" required><p style="margin-top:16px"><button class="btn block">Log in</button></p></form></div>`;
-    return layout(env, 'Owner', body);
-  }
+  return layout(env, 'Owner', body);
+}
+
+const OWNER_NAV = '<a class="login" href="/owner">Owner</a>';
+const ACTIVITY_SINCE = '2026-12-02';
+
+// Where a customer is in the journey from signup to paying.
+function customerStage(a) {
+  if (a.plan === 'pro' && a.stripe_subscription_id && ACTIVE_STATUSES.has(a.sub_status || '')) return { n: 5, label: 'Paying', cls: 'ok' };
+  if (a.all_clicks > 0) return { n: 4, label: 'Getting clicks', cls: 'ok' };
+  if (a.tagged > 0) return { n: 3, label: 'Link ready, no clicks yet', cls: '' };
+  if (a.link_count > 0) return { n: 2, label: 'Link without Attribution tag', cls: 'warn' };
+  if (a.link_errors > 0) return { n: 1, label: 'Tried a link, got an error', cls: 'bad' };
+  return { n: 1, label: 'No link yet', cls: 'warn' };
+}
+
+function eventRow(e) {
+  const what = e.type === 'view' ? `Opened ${esc(e.detail || 'a page')}` : esc(EVENT_NAMES[e.type] || e.type);
+  const detail = e.type === 'view' ? '' : esc(e.detail || '');
+  return `<tr><td class="small">${fmtTime(e.ts)}</td><td class="${e.type === 'link_error' || e.type === 'checkout_error' || e.type === 'login_failed' ? 'bad' : ''}">${what}</td><td class="small mono" style="word-break:break-word">${detail}</td><td class="small">${esc(OS_NAMES[e.device] || e.device || '')}</td><td class="small">${esc(e.country || '')}</td></tr>`;
+}
+
+async function ownerPage(env, request, url) {
+  if (!(await isOwner(env, request))) return ownerLogin(env, url);
   const month = monthKey();
-  const res = await env.DB.prepare(`SELECT a.*, COALESCE(u.clicks, 0) AS month_clicks,
-      (SELECT COUNT(*) FROM links l WHERE l.account_id = a.id) AS link_count
-    FROM accounts a LEFT JOIN usage u ON u.account_id = a.id AND u.month = ? ORDER BY a.id DESC LIMIT 2000`).bind(month).all();
-  const accounts = res.results || [];
+  const since30 = now() - 30 * 86400000;
+  const since7 = now() - 7 * 86400000;
+  const [res, totalsRes, daily, destRes] = await Promise.all([
+    env.DB.prepare(`SELECT a.id, a.slug, a.name, a.email, a.plan, a.status, a.sub_status, a.stripe_customer_id, a.stripe_subscription_id, a.created_at,
+        COALESCE(u.clicks, 0) AS month_clicks,
+        (SELECT COUNT(*) FROM links l WHERE l.account_id = a.id) AS link_count,
+        (SELECT COUNT(*) FROM links l WHERE l.account_id = a.id AND l.disabled = 0) AS active_links,
+        (SELECT MAX(created_at) FROM links l WHERE l.account_id = a.id) AS last_link,
+        (SELECT COUNT(*) FROM clicks c WHERE c.account_id = a.id) AS all_clicks,
+        (SELECT COUNT(*) FROM clicks c WHERE c.account_id = a.id AND c.ts >= ?) AS clicks_30,
+        (SELECT MAX(ts) FROM clicks c WHERE c.account_id = a.id) AS last_click,
+        (SELECT MAX(ts) FROM events e WHERE e.account_id = a.id) AS last_seen,
+        (SELECT COUNT(*) FROM events e WHERE e.account_id = a.id AND e.type = 'login') AS logins,
+        (SELECT COUNT(*) FROM events e WHERE e.account_id = a.id AND e.type = 'link_error') AS link_errors,
+        (SELECT COUNT(*) FROM events e WHERE e.account_id = a.id AND e.type = 'checkout_started') AS checkouts
+      FROM accounts a LEFT JOIN usage u ON u.account_id = a.id AND u.month = ? ORDER BY a.id DESC LIMIT 2000`).bind(since30, month).all(),
+    env.DB.prepare('SELECT (SELECT COUNT(*) FROM links) AS links, (SELECT COUNT(*) FROM clicks) AS clicks').first(),
+    env.DB.prepare('SELECT CAST((ts / 86400000) AS INTEGER) AS d, COUNT(*) AS n FROM clicks WHERE ts >= ? GROUP BY d').bind(since30).all(),
+    env.DB.prepare('SELECT account_id, dest_url FROM links LIMIT 50000').all(),
+  ]);
+  const taggedBy = new Map();
+  for (const l of destRes.results || []) if (hasTag(l.dest_url)) taggedBy.set(l.account_id, (taggedBy.get(l.account_id) || 0) + 1);
+  const accounts = (res.results || []).map((a) => {
+    const x = { ...a, tagged: taggedBy.get(a.id) || 0 };
+    x.stage = customerStage(x);
+    return x;
+  });
+  const totals = totalsRes || { links: 0, clicks: 0 };
   const paying = accounts.filter((a) => a.plan === 'pro' && a.stripe_subscription_id && ACTIVE_STATUSES.has(a.sub_status || ''));
-  const totalClicks = accounts.reduce((s, a) => s + a.month_clicks, 0);
+  const monthTotal = accounts.reduce((s, a) => s + a.month_clicks, 0);
   const overFree = accounts.filter((a) => a.plan === 'free' && a.month_clicks >= PLANS.free.clickLimit);
+  const newWeek = accounts.filter((a) => a.created_at >= since7).length;
+  const withLinks = accounts.filter((a) => a.link_count > 0).length;
+  const withClicks = accounts.filter((a) => a.all_clicks > 0).length;
+  const chart = dayChart(daily.results);
+  const funnelSteps = [
+    ['Signed up', accounts.length],
+    ['Created a link', withLinks],
+    ['Link with Attribution tag', accounts.filter((a) => a.tagged > 0).length],
+    ['Got a click', withClicks],
+    ['Paying', paying.length],
+  ];
+  const funnel = `<div class="card"><h2>Customer funnel</h2><table>${funnelSteps.map(([k, n]) => `<tr><td style="width:220px">${k}</td><td><div class="bar" style="height:8px"><i style="width:${accounts.length ? Math.round((n / accounts.length) * 100) : 0}%"></i></div></td><td style="text-align:right;width:110px"><b>${fmt(n)}</b> <span class="small muted">${accounts.length ? Math.round((n / accounts.length) * 100) : 0}%</span></td></tr>`).join('')}</table>
+<p class="small muted" style="margin:8px 0 0">Shows where customers stop. Activity details (logins, pages opened, link errors) are recorded since ${ACTIVITY_SINCE}.</p></div>`;
 
   const warnings = [];
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) warnings.push('Emails are off: set RESEND_API_KEY and EMAIL_FROM.');
@@ -1288,23 +1486,130 @@ ${env.OWNER_PASSWORD ? '' : '<p class="bad">Set the OWNER_PASSWORD secret first.
   const rows = accounts.map((a) => {
     const plan = PLANS[a.plan] || PLANS.free;
     const over = a.month_clicks >= plan.clickLimit;
-    return `<tr><td><b>${esc(a.slug)}</b><div class="small muted">${esc(a.name)}</div></td><td class="small">${esc(a.email)}</td>
-<td><span class="badge">${esc(plan.name)}</span>${a.sub_status ? `<div class="small muted">${esc(a.sub_status)}</div>` : ''}</td>
-<td class="${over ? 'warn' : ''}">${fmt(a.month_clicks)}</td><td>${fmt(a.link_count)}</td><td class="small">${fmtDate(a.created_at)}</td>
+    const lastActivity = Math.max(Number(a.last_seen || 0), Number(a.last_link || 0), Number(a.created_at || 0));
+    const billing = a.stripe_subscription_id ? (a.sub_status || 'subscribed') : (a.stripe_customer_id ? 'checkout started' : '');
+    return `<tr><td><a href="/owner/accounts/${a.id}" style="text-decoration:none"><b>${esc(a.slug)}</b></a><div class="small muted">${esc(a.name)}</div><div class="small muted">${esc(a.email)}</div></td>
+<td><span class="${a.stage.cls}">${esc(a.stage.label)}</span>${a.link_errors ? `<div class="small bad">${fmt(a.link_errors)} link error${a.link_errors > 1 ? 's' : ''}</div>` : ''}</td>
+<td><span class="badge">${esc(plan.name)}</span>${billing ? `<div class="small muted">${esc(billing)}</div>` : ''}${a.checkouts && !a.stripe_subscription_id ? `<div class="small warn">opened payment ${fmt(a.checkouts)}x</div>` : ''}</td>
+<td>${fmt(a.link_count)}${a.link_count !== a.active_links ? `<div class="small muted">${fmt(a.active_links)} on</div>` : ''}</td>
+<td class="${over ? 'warn' : ''}">${fmt(a.month_clicks)}</td><td>${fmt(a.clicks_30)}</td><td>${fmt(a.all_clicks)}</td>
+<td class="small">${ago(lastActivity)}<div class="muted">${fmt(a.logins)} login${a.logins === 1 ? '' : 's'}</div><div class="muted">last click: ${a.last_click ? ago(a.last_click) : 'none'}</div></td>
+<td class="small">${fmtDate(a.created_at)}</td>
 <td>${a.status === 'active' ? '<span class="ok">Active</span>' : '<span class="bad">Paused</span>'}</td>
 <td><form class="inline" method="post" action="/owner/accounts/${a.id}"><input type="hidden" name="action" value="${a.status === 'active' ? 'pause' : 'activate'}"><button class="btn ghost small">${a.status === 'active' ? 'Pause' : 'Activate'}</button></form>
 <form class="inline" method="post" action="/owner/accounts/${a.id}"><input type="hidden" name="action" value="${a.plan === 'pro' ? 'free' : 'pro'}"><button class="btn ghost small">${a.plan === 'pro' ? 'Set Free' : 'Give Pro'}</button></form></td></tr>`;
   }).join('');
 
+  const stat = (k, v, sub = '') => `<div class="card stat"><span class="k">${k}</span><b>${v}</b>${sub ? `<span class="small muted">${sub}</span>` : ''}</div>`;
   const body = `${flash(url)}${warnings.map((w) => `<div class="note warn">${esc(w)}</div>`).join('')}
-<h1>Owner</h1><div class="grid" style="margin-bottom:18px"><div class="card stat"><span class="small muted">Accounts</span><b>${fmt(accounts.length)}</b></div>
-<div class="card stat"><span class="small muted">Paying</span><b>${fmt(paying.length)}</b></div>
-<div class="card stat"><span class="small muted">MRR</span><b>$${fmt(paying.length * PLANS.pro.price)}</b></div>
-<div class="card stat"><span class="small muted">Clicks this month</span><b>${fmt(totalClicks)}</b><span class="small muted">${fmt(overFree.length)} Free accounts over the limit</span></div></div>
-<div class="card"><h2>Accounts</h2><div class="scroll"><table><tr><th>Client</th><th>Email</th><th>Plan</th><th>Clicks this month</th><th>Links</th><th>Joined</th><th>Status</th><th></th></tr>${rows}</table></div>
-<p class="small muted">Pause stops all of a client's links (they show "Link paused"). Give Pro sets the plan by hand, without Stripe, for example for a partner.</p></div>
+<div class="ph"><div><h1>Owner dashboard</h1><p class="muted">All customers, their links and clicks. Times are UTC.</p></div></div>
+<div class="grid" style="margin-bottom:18px">
+${stat('Customers', fmt(accounts.length), `${fmt(newWeek)} new in the last 7 days`)}
+${stat('Paying (Pro)', fmt(paying.length), `MRR $${fmt(paying.length * PLANS.pro.price)}`)}
+${stat('Links', fmt(totals.links), `${fmt(withLinks)} customers created links`)}
+${stat('Clicks this month', fmt(monthTotal), `${fmt(overFree.length)} Free accounts over the limit`)}
+${stat('Clicks, all time', fmt(totals.clicks), `${fmt(withClicks)} customers got clicks`)}
+</div>
+${funnel}
+<div class="card"><h2>Clicks per day, all customers</h2>${chart.svg}<p class="small muted" style="margin:8px 0 0">${fmt(chart.total)} clicks in the last 30 days</p></div>
+<div class="card"><h2>Customers</h2><div class="scroll"><table><tr><th>Customer</th><th>Stage</th><th>Plan</th><th>Links</th><th>Clicks this month</th><th>Last 30 days</th><th>All time</th><th>Last activity</th><th>Joined</th><th>Status</th><th></th></tr>${rows || '<tr><td colspan="11" class="muted">No customers yet.</td></tr>'}</table></div>
+<p class="small muted">Click a customer to see their links, destinations and recent clicks. Pause stops all of a customer's links (they show "Link paused"). Give Pro sets the plan by hand, without Stripe, for example for a partner.</p></div>
 <form method="post" action="/owner/logout"><button class="btn ghost small">Log out of owner page</button></form>`;
-  return layout(env, 'Owner', body, { nav: '<a class="login" href="/owner">Owner</a>', wide: true });
+  return layout(env, 'Owner', body, { nav: OWNER_NAV, wide: true });
+}
+
+async function ownerAccountPage(env, request, url, id) {
+  if (!(await isOwner(env, request))) return ownerLogin(env, url);
+  const a = await accountById(env, id);
+  if (!a) return layout(env, 'Owner', '<div class="card"><h1>No such account</h1><p><a href="/owner">Back to all customers</a></p></div>', { nav: OWNER_NAV });
+  const base = origin(env, request);
+  const month = monthKey();
+  const since30 = now() - 30 * 86400000;
+  const q = (col) => env.DB.prepare(`SELECT ${col} AS k, COUNT(*) AS n FROM clicks WHERE account_id = ? GROUP BY ${col} ORDER BY n DESC LIMIT 8`).bind(a.id).all();
+  const [linksRes, recent, daily, byApp, byOs, byCountry, monthUse, eventsRes, firstsRes] = await Promise.all([
+    env.DB.prepare(`SELECT l.*, COALESCE(u.clicks, 0) AS month_clicks,
+        (SELECT COUNT(*) FROM clicks c WHERE c.link_id = l.id) AS all_clicks,
+        (SELECT MAX(ts) FROM clicks c WHERE c.link_id = l.id) AS last_click
+      FROM links l LEFT JOIN link_usage u ON u.link_id = l.id AND u.month = ? WHERE l.account_id = ? ORDER BY l.id DESC LIMIT 1000`).bind(month, a.id).all(),
+    env.DB.prepare(`SELECT c.ts, c.os, c.app, c.country, c.referrer, l.code FROM clicks c LEFT JOIN links l ON l.id = c.link_id
+      WHERE c.account_id = ? ORDER BY c.ts DESC LIMIT 50`).bind(a.id).all(),
+    env.DB.prepare('SELECT CAST((ts / 86400000) AS INTEGER) AS d, COUNT(*) AS n FROM clicks WHERE account_id = ? AND ts >= ? GROUP BY d').bind(a.id, since30).all(),
+    q('app'), q('os'), q('country'),
+    monthClicks(env, a.id),
+    env.DB.prepare('SELECT * FROM events WHERE account_id = ? ORDER BY ts DESC, id DESC LIMIT 200').bind(a.id).all(),
+    env.DB.prepare(`SELECT
+        (SELECT MIN(ts) FROM events WHERE account_id = ?1 AND type = 'login') AS first_login,
+        (SELECT COUNT(*) FROM events WHERE account_id = ?1 AND type = 'login') AS logins,
+        (SELECT MIN(ts) FROM events WHERE account_id = ?1 AND type = 'view' AND detail = 'Links') AS first_links_page,
+        (SELECT MIN(ts) FROM events WHERE account_id = ?1 AND type = 'link_error') AS first_link_error,
+        (SELECT MIN(ts) FROM events WHERE account_id = ?1 AND type = 'checkout_started') AS first_checkout,
+        (SELECT MIN(ts) FROM clicks WHERE account_id = ?1) AS first_click,
+        (SELECT MAX(ts) FROM events WHERE account_id = ?1) AS last_seen,
+        (SELECT detail FROM events WHERE account_id = ?1 AND type = 'signup' LIMIT 1) AS signup_detail`).bind(a.id).first(),
+  ]);
+  const links = linksRes.results || [];
+  const events = eventsRes.results || [];
+  const firsts = firstsRes || {};
+  const allClicks = links.reduce((s, l) => s + l.all_clicks, 0);
+  const plan = PLANS[a.plan] || PLANS.free;
+  const chart = dayChart(daily.results);
+
+  const linkRows = links.map((l) => `<tr><td><a class="mono" href="${esc(`${base}/${a.slug}/${l.code}`)}" target="_blank" rel="noopener">/${esc(l.code)}</a>${l.label ? `<div class="small muted">${esc(l.label)}</div>` : ''}${l.disabled ? '<div class="small bad">Off</div>' : ''}</td>
+<td><div class="mono trunc" title="${esc(l.dest_url)}">${esc(l.dest_url)}</div><div class="small muted">${esc(l.kind)} · ${esc(l.market)} · ${hasTag(l.dest_url) ? '<span class="ok">Attribution tag</span>' : '<span class="warn">no Attribution tag</span>'}</div></td>
+<td>${fmt(l.month_clicks)}</td><td>${fmt(l.all_clicks)}</td><td class="small">${l.last_click ? ago(l.last_click) : '<span class="muted">none</span>'}</td><td class="small">${fmtDate(l.created_at)}</td></tr>`).join('');
+
+  const clickRows = (recent.results || []).map((c) => `<tr><td class="small">${fmtTime(c.ts)}</td><td class="mono">/${esc(c.code || '?')}</td><td>${esc(OS_NAMES[c.os] || c.os || '')}</td><td>${esc(APP_NAMES[c.app] || c.app || '')}</td><td>${esc(c.country || '')}</td><td class="small">${esc(c.referrer || '')}</td></tr>`).join('');
+
+  const billing = a.stripe_subscription_id
+    ? `Subscription ${esc(a.sub_status || 'unknown')}`
+    : (a.stripe_customer_id ? 'Opened checkout, no subscription' : 'No Stripe activity');
+  const stat = (k, v, sub = '') => `<div class="card stat"><span class="k">${k}</span><b>${v}</b>${sub ? `<span class="small muted">${sub}</span>` : ''}</div>`;
+
+  const tagged = links.filter((l) => hasTag(l.dest_url));
+  const firstLink = links.length ? Math.min(...links.map((l) => Number(l.created_at))) : 0;
+  const firstTagged = tagged.length ? Math.min(...tagged.map((l) => Number(l.created_at))) : 0;
+  const isPaying = a.plan === 'pro' && a.stripe_subscription_id && ACTIVE_STATUSES.has(a.sub_status || '');
+  const journey = [
+    ['Signed up', a.created_at, firsts.signup_detail || ''],
+    ['Came back and logged in', firsts.first_login, firsts.logins ? `${fmt(firsts.logins)} login${firsts.logins > 1 ? 's' : ''} in total` : ''],
+    ['Opened the Links page', firsts.first_links_page, ''],
+    ['Created a link', firstLink, links.length ? `${fmt(links.length)} link${links.length > 1 ? 's' : ''}` : (firsts.first_link_error ? 'tried, but got an error (see activity below)' : '')],
+    ['Link with Amazon Attribution tag', firstTagged, links.length && !tagged.length ? 'links have no tag, so they will not earn the Brand Referral Bonus' : ''],
+    ['First click on a link', firsts.first_click, ''],
+    ['Opened the payment page', firsts.first_checkout, ''],
+    ['Paying for Pro', isPaying ? 1 : 0, isPaying ? esc(a.sub_status || '') : ''],
+  ];
+  const journeyHtml = `<style>.journey .done b{text-decoration:none;color:inherit}</style><ul class="todo journey">${journey.map(([t, ts, note]) => `<li class="${ts ? 'done' : ''}"><span class="dot">${ts ? ICONS.check : ''}</span><div><b>${t}</b><div class="small muted">${ts && ts > 1 ? fmtTime(ts) + ' UTC' : (ts ? '' : 'not yet')}${note ? ` · ${esc(note)}` : ''}</div></div></li>`).join('')}</ul>`;
+
+  const hints = [];
+  if (!events.length) hints.push(`No activity recorded yet. Activity tracking started on ${ACTIVITY_SINCE}, so actions before that date are not shown.`);
+  if (firsts.first_link_error) hints.push('They tried to create a link and got an error. Check the activity below: the pasted URL and the error show what went wrong, a good reason to email them with help.');
+  if (!links.length && !firsts.first_link_error && events.length) hints.push(firsts.first_links_page ? 'They opened the Links page but did not create a link. Maybe unsure which Amazon URL to paste or how to get the Attribution tag.' : 'They have not opened the Links page yet.');
+  if (!links.length && !firsts.first_login && now() - a.created_at > 86400000) hints.push('They have not logged in again since signing up.');
+  if (links.length && !tagged.length) hints.push('Their links have no Amazon Attribution tag, so sales will not count for the Brand Referral Bonus.');
+  if (links.length && !allClicks) hints.push('They have links but no clicks: the links are probably not shared yet.');
+  if (firsts.first_checkout && !isPaying) hints.push('They opened the payment page but did not pay.');
+  const hintsHtml = hints.length ? `<div class="card"><h2>What this tells you</h2><ul>${hints.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>` : '';
+
+  const emailHtml = `<div class="card"><h2>Email</h2><p>${esc(a.email)}</p><p class="small muted">Email confirmed: not checked. Signup does not ask customers to confirm their email, so there is no confirmation status. ${/welcome email sent/.test(firsts.signup_detail || '') ? 'The welcome email was sent to this address.' : (/NOT sent/.test(firsts.signup_detail || '') ? '<span class="bad">The welcome email failed to send.</span>' : 'Welcome email result is recorded only for signups after ' + ACTIVITY_SINCE + '.')}</p><p class="small"><a href="mailto:${esc(a.email)}">Write to this customer</a></p></div>`;
+
+  const activityHtml = `<div class="card"><h2>Activity</h2>${events.length ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>What</th><th>Details</th><th>Device</th><th>Country</th></tr>${events.map(eventRow).join('')}</table></div>` : `<p class="muted">Nothing recorded yet. Logins, pages opened, link errors and payment steps are recorded since ${ACTIVITY_SINCE}.</p>`}</div>`;
+
+  const body = `${flash(url)}<p class="small"><a href="/owner">All customers</a></p>
+<div class="ph"><div><h1>${esc(a.name)} <span class="muted" style="font-weight:400">/${esc(a.slug)}</span></h1><p class="muted">${esc(a.email)} · joined ${fmtTime(a.created_at)} UTC · last seen ${firsts.last_seen ? ago(firsts.last_seen) : 'unknown'} · ${a.status === 'active' ? '<span class="ok">Active</span>' : '<span class="bad">Paused</span>'}</p></div></div>
+<div class="grid" style="margin-bottom:18px">
+${stat('Plan', esc(plan.name), billing)}
+${stat('Links', fmt(links.length), `${fmt(links.filter((l) => !l.disabled).length)} on, ${fmt(links.filter((l) => hasTag(l.dest_url)).length)} with Attribution tag`)}
+${stat('Clicks this month', fmt(monthUse), `limit ${fmt(plan.clickLimit)}`)}
+${stat('Clicks, all time', fmt(allClicks), `${fmt(chart.total)} in the last 30 days`)}
+</div>
+<div class="grid"><div class="card"><h2>Journey</h2>${journeyHtml}</div><div>${hintsHtml}${emailHtml}</div></div>
+<div class="card"><h2>Links</h2>${links.length ? `<div class="scroll"><table><tr><th>Link</th><th>Destination</th><th>This month</th><th>All time</th><th>Last click</th><th>Created</th></tr>${linkRows}</table></div>` : '<p class="muted">No links yet.</p>'}</div>
+<div class="card"><h2>Clicks per day</h2>${chart.svg}</div>
+<div class="grid">${breakdown(byApp, 'By app', APP_NAMES)}${breakdown(byOs, 'By device', OS_NAMES)}${breakdown(byCountry, 'By country')}</div>
+<div class="card"><h2>Latest clicks</h2>${clickRows ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>Link</th><th>Device</th><th>App</th><th>Country</th><th>Referrer</th></tr>${clickRows}</table></div>` : '<p class="muted">No clicks yet.</p>'}</div>
+${activityHtml}`;
+  return layout(env, `Owner: ${a.slug}`, body, { nav: OWNER_NAV, wide: true });
 }
 
 async function ownerAction(request, env, id) {
@@ -1380,7 +1685,7 @@ async function route(request, env, ctx) {
   if (path === '/forgot') return method === 'POST' ? handleForgot(request, env) : html(forgotPage(env, url));
   if (path === '/reset') return method === 'POST' ? handleReset(request, env) : html(resetPage(env, url));
 
-  if (path === '/owner') return html(await ownerPage(env, request, url));
+  if (path === '/owner') return html(await ownerPage(env, request, url), 200, { 'X-Robots-Tag': 'noindex' });
   if (path === '/owner/login' && method === 'POST') {
     const f = await form(request);
     if (env.OWNER_PASSWORD && env.APP_SECRET && safeEqual(String(f.password || ''), env.OWNER_PASSWORD)) {
@@ -1394,11 +1699,20 @@ async function route(request, env, ctx) {
     if (!(await isOwner(env, request))) return redirect('/owner');
     return ownerAction(request, env, Number(oa[1]));
   }
+  if (oa) return html(await ownerAccountPage(env, request, url, Number(oa[1])), 200, { 'X-Robots-Tag': 'noindex' });
 
   if (path === '/app' || path.startsWith('/app/')) {
     if (!env.APP_SECRET) return html(messagePage(env, 'Not set up', 'Set the APP_SECRET secret first.'), 500);
     const account = await currentAccount(env, request);
     if (!account) return redirect('/login');
+    if (method === 'GET') {
+      const pageName = path === '/app' ? 'Overview' : path === '/app/links' ? 'Links'
+        : /^\/app\/links\/\d+$/.test(path) ? 'Link details'
+        : { '/app/billing': 'Plan and billing', '/app/settings': 'Settings', '/app/help': 'Help' }[path];
+      if (pageName) ctx.waitUntil(logEvent(env, account.id, 'view', pageName, request));
+      if (path === '/app/links.csv') ctx.waitUntil(logEvent(env, account.id, 'csv_export', '', request));
+      if (/\/qr\.svg$/.test(path)) ctx.waitUntil(logEvent(env, account.id, 'qr_download', '', request));
+    }
     if (method === 'GET' || method === 'HEAD') {
       if (path === '/app') return html(await overviewPage(env, request, url, account));
       if (path === '/app/links') return html(await linksPage(env, request, url, account));
@@ -1430,6 +1744,7 @@ async function route(request, env, ctx) {
         if (!link) return back('/app/links', { err: 'Link not found.' });
         if (m[2] === 'toggle') {
           await env.DB.prepare('UPDATE links SET disabled = ? WHERE id = ?').bind(link.disabled ? 0 : 1, id).run();
+          await logEvent(env, account.id, 'link_toggled', `/${link.code} ${link.disabled ? 'on' : 'off'}`, request);
           return back(`/app/links/${id}`, { ok: link.disabled ? 'Link is on.' : 'Link is off.' });
         }
         await env.DB.batch([
@@ -1437,6 +1752,7 @@ async function route(request, env, ctx) {
           env.DB.prepare('DELETE FROM link_usage WHERE link_id = ?').bind(id),
           env.DB.prepare('DELETE FROM links WHERE id = ?').bind(id),
         ]);
+        await logEvent(env, account.id, 'link_deleted', `/${link.code}`, request);
         return back('/app/links', { ok: 'Link deleted.' });
       }
     }
@@ -1468,6 +1784,8 @@ export default {
     await env.DB.batch([
       env.DB.prepare('DELETE FROM clicks WHERE ts < ?').bind(now() - CONFIG.keepClicksDays * 86400000),
       env.DB.prepare('DELETE FROM resets WHERE expires < ?').bind(now()),
+      env.DB.prepare('DELETE FROM events WHERE ts < ?').bind(now() - CONFIG.keepClicksDays * 86400000),
     ]);
+    await sendFirstLinkReminders(env);
   },
 };
