@@ -1260,24 +1260,59 @@ async function stripeWebhook(request, env) {
 }
 
 // ---------------------------------------------------------------------------
-// Owner page
+// Owner page (admin dashboard, protected by OWNER_PASSWORD)
 // ---------------------------------------------------------------------------
 
-async function ownerPage(env, request, url) {
-  if (!(await isOwner(env, request))) {
-    const body = `<div class="card"><h1>Owner</h1>${flash(url)}
+function ago(ms) {
+  if (!ms) return '<span class="muted">never</span>';
+  const s = Math.max(0, Math.round((now() - Number(ms)) / 1000));
+  let t;
+  if (s < 3600) t = `${Math.max(1, Math.round(s / 60))} min ago`;
+  else if (s < 86400) t = `${Math.round(s / 3600)} h ago`;
+  else t = `${Math.round(s / 86400)} d ago`;
+  return `<span title="${new Date(Number(ms)).toISOString().replace('T', ' ').slice(0, 16)} UTC">${t}</span>`;
+}
+
+function fmtTime(ms) {
+  return new Date(Number(ms)).toISOString().replace('T', ' ').slice(0, 16);
+}
+
+function ownerLogin(env, url) {
+  const body = `<div class="card"><h1>Owner</h1>${flash(url)}
 ${env.OWNER_PASSWORD ? '' : '<p class="bad">Set the OWNER_PASSWORD secret first.</p>'}
 <form method="post" action="/owner/login"><label>Password</label><input name="password" type="password" required><p style="margin-top:16px"><button class="btn block">Log in</button></p></form></div>`;
-    return layout(env, 'Owner', body);
-  }
+  return layout(env, 'Owner', body);
+}
+
+const OWNER_NAV = '<a class="login" href="/owner">Owner</a>';
+
+async function ownerPage(env, request, url) {
+  if (!(await isOwner(env, request))) return ownerLogin(env, url);
   const month = monthKey();
-  const res = await env.DB.prepare(`SELECT a.*, COALESCE(u.clicks, 0) AS month_clicks,
-      (SELECT COUNT(*) FROM links l WHERE l.account_id = a.id) AS link_count
-    FROM accounts a LEFT JOIN usage u ON u.account_id = a.id AND u.month = ? ORDER BY a.id DESC LIMIT 2000`).bind(month).all();
+  const since30 = now() - 30 * 86400000;
+  const since7 = now() - 7 * 86400000;
+  const [res, totalsRes, daily] = await Promise.all([
+    env.DB.prepare(`SELECT a.id, a.slug, a.name, a.email, a.plan, a.status, a.sub_status, a.stripe_customer_id, a.stripe_subscription_id, a.created_at,
+        COALESCE(u.clicks, 0) AS month_clicks,
+        (SELECT COUNT(*) FROM links l WHERE l.account_id = a.id) AS link_count,
+        (SELECT COUNT(*) FROM links l WHERE l.account_id = a.id AND l.disabled = 0) AS active_links,
+        (SELECT MAX(created_at) FROM links l WHERE l.account_id = a.id) AS last_link,
+        (SELECT COUNT(*) FROM clicks c WHERE c.account_id = a.id) AS all_clicks,
+        (SELECT COUNT(*) FROM clicks c WHERE c.account_id = a.id AND c.ts >= ?) AS clicks_30,
+        (SELECT MAX(ts) FROM clicks c WHERE c.account_id = a.id) AS last_click
+      FROM accounts a LEFT JOIN usage u ON u.account_id = a.id AND u.month = ? ORDER BY a.id DESC LIMIT 2000`).bind(since30, month).all(),
+    env.DB.prepare('SELECT (SELECT COUNT(*) FROM links) AS links, (SELECT COUNT(*) FROM clicks) AS clicks').first(),
+    env.DB.prepare('SELECT CAST((ts / 86400000) AS INTEGER) AS d, COUNT(*) AS n FROM clicks WHERE ts >= ? GROUP BY d').bind(since30).all(),
+  ]);
   const accounts = res.results || [];
+  const totals = totalsRes || { links: 0, clicks: 0 };
   const paying = accounts.filter((a) => a.plan === 'pro' && a.stripe_subscription_id && ACTIVE_STATUSES.has(a.sub_status || ''));
-  const totalClicks = accounts.reduce((s, a) => s + a.month_clicks, 0);
+  const monthTotal = accounts.reduce((s, a) => s + a.month_clicks, 0);
   const overFree = accounts.filter((a) => a.plan === 'free' && a.month_clicks >= PLANS.free.clickLimit);
+  const newWeek = accounts.filter((a) => a.created_at >= since7).length;
+  const withLinks = accounts.filter((a) => a.link_count > 0).length;
+  const withClicks = accounts.filter((a) => a.all_clicks > 0).length;
+  const chart = dayChart(daily.results);
 
   const warnings = [];
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) warnings.push('Emails are off: set RESEND_API_KEY and EMAIL_FROM.');
@@ -1288,23 +1323,84 @@ ${env.OWNER_PASSWORD ? '' : '<p class="bad">Set the OWNER_PASSWORD secret first.
   const rows = accounts.map((a) => {
     const plan = PLANS[a.plan] || PLANS.free;
     const over = a.month_clicks >= plan.clickLimit;
-    return `<tr><td><b>${esc(a.slug)}</b><div class="small muted">${esc(a.name)}</div></td><td class="small">${esc(a.email)}</td>
-<td><span class="badge">${esc(plan.name)}</span>${a.sub_status ? `<div class="small muted">${esc(a.sub_status)}</div>` : ''}</td>
-<td class="${over ? 'warn' : ''}">${fmt(a.month_clicks)}</td><td>${fmt(a.link_count)}</td><td class="small">${fmtDate(a.created_at)}</td>
+    const lastActivity = Math.max(Number(a.last_click || 0), Number(a.last_link || 0), Number(a.created_at || 0));
+    const billing = a.stripe_subscription_id ? (a.sub_status || 'subscribed') : (a.stripe_customer_id ? 'checkout started' : '');
+    return `<tr><td><a href="/owner/accounts/${a.id}" style="text-decoration:none"><b>${esc(a.slug)}</b></a><div class="small muted">${esc(a.name)}</div><div class="small muted">${esc(a.email)}</div></td>
+<td><span class="badge">${esc(plan.name)}</span>${billing ? `<div class="small muted">${esc(billing)}</div>` : ''}</td>
+<td>${fmt(a.link_count)}${a.link_count !== a.active_links ? `<div class="small muted">${fmt(a.active_links)} on</div>` : ''}</td>
+<td class="${over ? 'warn' : ''}">${fmt(a.month_clicks)}</td><td>${fmt(a.clicks_30)}</td><td>${fmt(a.all_clicks)}</td>
+<td class="small">${ago(lastActivity)}<div class="muted">last click: ${a.last_click ? ago(a.last_click) : 'none'}</div></td>
+<td class="small">${fmtDate(a.created_at)}</td>
 <td>${a.status === 'active' ? '<span class="ok">Active</span>' : '<span class="bad">Paused</span>'}</td>
 <td><form class="inline" method="post" action="/owner/accounts/${a.id}"><input type="hidden" name="action" value="${a.status === 'active' ? 'pause' : 'activate'}"><button class="btn ghost small">${a.status === 'active' ? 'Pause' : 'Activate'}</button></form>
 <form class="inline" method="post" action="/owner/accounts/${a.id}"><input type="hidden" name="action" value="${a.plan === 'pro' ? 'free' : 'pro'}"><button class="btn ghost small">${a.plan === 'pro' ? 'Set Free' : 'Give Pro'}</button></form></td></tr>`;
   }).join('');
 
+  const stat = (k, v, sub = '') => `<div class="card stat"><span class="k">${k}</span><b>${v}</b>${sub ? `<span class="small muted">${sub}</span>` : ''}</div>`;
   const body = `${flash(url)}${warnings.map((w) => `<div class="note warn">${esc(w)}</div>`).join('')}
-<h1>Owner</h1><div class="grid" style="margin-bottom:18px"><div class="card stat"><span class="small muted">Accounts</span><b>${fmt(accounts.length)}</b></div>
-<div class="card stat"><span class="small muted">Paying</span><b>${fmt(paying.length)}</b></div>
-<div class="card stat"><span class="small muted">MRR</span><b>$${fmt(paying.length * PLANS.pro.price)}</b></div>
-<div class="card stat"><span class="small muted">Clicks this month</span><b>${fmt(totalClicks)}</b><span class="small muted">${fmt(overFree.length)} Free accounts over the limit</span></div></div>
-<div class="card"><h2>Accounts</h2><div class="scroll"><table><tr><th>Client</th><th>Email</th><th>Plan</th><th>Clicks this month</th><th>Links</th><th>Joined</th><th>Status</th><th></th></tr>${rows}</table></div>
-<p class="small muted">Pause stops all of a client's links (they show "Link paused"). Give Pro sets the plan by hand, without Stripe, for example for a partner.</p></div>
+<div class="ph"><div><h1>Owner dashboard</h1><p class="muted">All customers, their links and clicks. Times are UTC.</p></div></div>
+<div class="grid" style="margin-bottom:18px">
+${stat('Customers', fmt(accounts.length), `${fmt(newWeek)} new in the last 7 days`)}
+${stat('Paying (Pro)', fmt(paying.length), `MRR $${fmt(paying.length * PLANS.pro.price)}`)}
+${stat('Links', fmt(totals.links), `${fmt(withLinks)} customers created links`)}
+${stat('Clicks this month', fmt(monthTotal), `${fmt(overFree.length)} Free accounts over the limit`)}
+${stat('Clicks, all time', fmt(totals.clicks), `${fmt(withClicks)} customers got clicks`)}
+</div>
+<div class="card"><h2>Clicks per day, all customers</h2>${chart.svg}<p class="small muted" style="margin:8px 0 0">${fmt(chart.total)} clicks in the last 30 days</p></div>
+<div class="card"><h2>Customers</h2><div class="scroll"><table><tr><th>Customer</th><th>Plan</th><th>Links</th><th>Clicks this month</th><th>Last 30 days</th><th>All time</th><th>Last activity</th><th>Joined</th><th>Status</th><th></th></tr>${rows || '<tr><td colspan="10" class="muted">No customers yet.</td></tr>'}</table></div>
+<p class="small muted">Click a customer to see their links, destinations and recent clicks. Pause stops all of a customer's links (they show "Link paused"). Give Pro sets the plan by hand, without Stripe, for example for a partner.</p></div>
 <form method="post" action="/owner/logout"><button class="btn ghost small">Log out of owner page</button></form>`;
-  return layout(env, 'Owner', body, { nav: '<a class="login" href="/owner">Owner</a>', wide: true });
+  return layout(env, 'Owner', body, { nav: OWNER_NAV, wide: true });
+}
+
+async function ownerAccountPage(env, request, url, id) {
+  if (!(await isOwner(env, request))) return ownerLogin(env, url);
+  const a = await accountById(env, id);
+  if (!a) return layout(env, 'Owner', '<div class="card"><h1>No such account</h1><p><a href="/owner">Back to all customers</a></p></div>', { nav: OWNER_NAV });
+  const base = origin(env, request);
+  const month = monthKey();
+  const since30 = now() - 30 * 86400000;
+  const q = (col) => env.DB.prepare(`SELECT ${col} AS k, COUNT(*) AS n FROM clicks WHERE account_id = ? GROUP BY ${col} ORDER BY n DESC LIMIT 8`).bind(a.id).all();
+  const [linksRes, recent, daily, byApp, byOs, byCountry, monthUse] = await Promise.all([
+    env.DB.prepare(`SELECT l.*, COALESCE(u.clicks, 0) AS month_clicks,
+        (SELECT COUNT(*) FROM clicks c WHERE c.link_id = l.id) AS all_clicks,
+        (SELECT MAX(ts) FROM clicks c WHERE c.link_id = l.id) AS last_click
+      FROM links l LEFT JOIN link_usage u ON u.link_id = l.id AND u.month = ? WHERE l.account_id = ? ORDER BY l.id DESC LIMIT 1000`).bind(month, a.id).all(),
+    env.DB.prepare(`SELECT c.ts, c.os, c.app, c.country, c.referrer, l.code FROM clicks c LEFT JOIN links l ON l.id = c.link_id
+      WHERE c.account_id = ? ORDER BY c.ts DESC LIMIT 50`).bind(a.id).all(),
+    env.DB.prepare('SELECT CAST((ts / 86400000) AS INTEGER) AS d, COUNT(*) AS n FROM clicks WHERE account_id = ? AND ts >= ? GROUP BY d').bind(a.id, since30).all(),
+    q('app'), q('os'), q('country'),
+    monthClicks(env, a.id),
+  ]);
+  const links = linksRes.results || [];
+  const allClicks = links.reduce((s, l) => s + l.all_clicks, 0);
+  const plan = PLANS[a.plan] || PLANS.free;
+  const chart = dayChart(daily.results);
+
+  const linkRows = links.map((l) => `<tr><td><a class="mono" href="${esc(`${base}/${a.slug}/${l.code}`)}" target="_blank" rel="noopener">/${esc(l.code)}</a>${l.label ? `<div class="small muted">${esc(l.label)}</div>` : ''}${l.disabled ? '<div class="small bad">Off</div>' : ''}</td>
+<td><div class="mono trunc" title="${esc(l.dest_url)}">${esc(l.dest_url)}</div><div class="small muted">${esc(l.kind)} · ${esc(l.market)} · ${hasTag(l.dest_url) ? '<span class="ok">Attribution tag</span>' : '<span class="warn">no Attribution tag</span>'}</div></td>
+<td>${fmt(l.month_clicks)}</td><td>${fmt(l.all_clicks)}</td><td class="small">${l.last_click ? ago(l.last_click) : '<span class="muted">none</span>'}</td><td class="small">${fmtDate(l.created_at)}</td></tr>`).join('');
+
+  const clickRows = (recent.results || []).map((c) => `<tr><td class="small">${fmtTime(c.ts)}</td><td class="mono">/${esc(c.code || '?')}</td><td>${esc(OS_NAMES[c.os] || c.os || '')}</td><td>${esc(APP_NAMES[c.app] || c.app || '')}</td><td>${esc(c.country || '')}</td><td class="small">${esc(c.referrer || '')}</td></tr>`).join('');
+
+  const billing = a.stripe_subscription_id
+    ? `Subscription ${esc(a.sub_status || 'unknown')}`
+    : (a.stripe_customer_id ? 'Opened checkout, no subscription' : 'No Stripe activity');
+  const stat = (k, v, sub = '') => `<div class="card stat"><span class="k">${k}</span><b>${v}</b>${sub ? `<span class="small muted">${sub}</span>` : ''}</div>`;
+
+  const body = `${flash(url)}<p class="small"><a href="/owner">All customers</a></p>
+<div class="ph"><div><h1>${esc(a.name)} <span class="muted" style="font-weight:400">/${esc(a.slug)}</span></h1><p class="muted">${esc(a.email)} · joined ${fmtTime(a.created_at)} UTC · ${a.status === 'active' ? '<span class="ok">Active</span>' : '<span class="bad">Paused</span>'}</p></div></div>
+<div class="grid" style="margin-bottom:18px">
+${stat('Plan', esc(plan.name), billing)}
+${stat('Links', fmt(links.length), `${fmt(links.filter((l) => !l.disabled).length)} on, ${fmt(links.filter((l) => hasTag(l.dest_url)).length)} with Attribution tag`)}
+${stat('Clicks this month', fmt(monthUse), `limit ${fmt(plan.clickLimit)}`)}
+${stat('Clicks, all time', fmt(allClicks), `${fmt(chart.total)} in the last 30 days`)}
+</div>
+<div class="card"><h2>Links</h2>${links.length ? `<div class="scroll"><table><tr><th>Link</th><th>Destination</th><th>This month</th><th>All time</th><th>Last click</th><th>Created</th></tr>${linkRows}</table></div>` : '<p class="muted">No links yet.</p>'}</div>
+<div class="card"><h2>Clicks per day</h2>${chart.svg}</div>
+<div class="grid">${breakdown(byApp, 'By app', APP_NAMES)}${breakdown(byOs, 'By device', OS_NAMES)}${breakdown(byCountry, 'By country')}</div>
+<div class="card"><h2>Latest clicks</h2>${clickRows ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>Link</th><th>Device</th><th>App</th><th>Country</th><th>Referrer</th></tr>${clickRows}</table></div>` : '<p class="muted">No clicks yet.</p>'}</div>`;
+  return layout(env, `Owner: ${a.slug}`, body, { nav: OWNER_NAV, wide: true });
 }
 
 async function ownerAction(request, env, id) {
@@ -1380,7 +1476,7 @@ async function route(request, env, ctx) {
   if (path === '/forgot') return method === 'POST' ? handleForgot(request, env) : html(forgotPage(env, url));
   if (path === '/reset') return method === 'POST' ? handleReset(request, env) : html(resetPage(env, url));
 
-  if (path === '/owner') return html(await ownerPage(env, request, url));
+  if (path === '/owner') return html(await ownerPage(env, request, url), 200, { 'X-Robots-Tag': 'noindex' });
   if (path === '/owner/login' && method === 'POST') {
     const f = await form(request);
     if (env.OWNER_PASSWORD && env.APP_SECRET && safeEqual(String(f.password || ''), env.OWNER_PASSWORD)) {
@@ -1394,6 +1490,7 @@ async function route(request, env, ctx) {
     if (!(await isOwner(env, request))) return redirect('/owner');
     return ownerAction(request, env, Number(oa[1]));
   }
+  if (oa) return html(await ownerAccountPage(env, request, url, Number(oa[1])), 200, { 'X-Robots-Tag': 'noindex' });
 
   if (path === '/app' || path.startsWith('/app/')) {
     if (!env.APP_SECRET) return html(messagePage(env, 'Not set up', 'Set the APP_SECRET secret first.'), 500);
