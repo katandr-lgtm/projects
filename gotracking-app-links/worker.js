@@ -435,6 +435,7 @@ const EVENT_NAMES = {
   subscription: 'Subscription changed',
   profile_updated: 'Changed profile',
   password_changed: 'Changed password',
+  email: 'Email sent to customer',
 };
 
 function eventContext(request) {
@@ -527,6 +528,54 @@ async function sendEmail(env, to, subject, bodyHtml) {
 }
 
 // Send each notice at most once per account per month.
+// Onboarding emails. Short, plain, one clear next step each.
+export function welcomeEmail(env, base, name, slug) {
+  const b = esc(brand(env));
+  return {
+    subject: `Welcome to ${brand(env)}: create your first link in 2 minutes`,
+    html: `<p>Hi ${esc(name)},</p>
+<p>Your ${b} account is ready. Here is how to get your first link working:</p>
+<p><b>1. Copy your Amazon Attribution link.</b><br>In Amazon Attribution, create a tag for your channel (for example "Instagram"), choose your product or Brand Store page, and copy the click-through URL. It looks like this:<br><span style="font-family:monospace;font-size:13px;color:#555">https://www.amazon.com/dp/B0XXXXXXXX?maas=maas_adg_...&amp;ref_=aa_maas&amp;tag=maas</span></p>
+<p><b>2. Paste it in ${b}.</b><br>Open <a href="${base}/app/links">Links</a>, paste the full URL and click Create. Please paste the full amazon.com URL, not a short amzn.to link.</p>
+<p><b>3. Share your short link.</b><br>You get a link like <b>${esc(base.replace(/^https?:\/\//, ''))}/${esc(slug)}/abc123</b>. Put it in your bio, ads, posts or DMs. On a phone it opens the Amazon app, and the Attribution tag stays on, so sales count toward your Brand Referral Bonus.</p>
+<p>Tip: send the link to yourself in Instagram or WhatsApp and tap it to test.</p>
+<p><a href="${base}/app/links" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Create my first link</a></p>
+<p>The Free plan includes ${fmt(PLANS.free.clickLimit)} clicks per month. Need help? Just reply to this email.</p>`,
+  };
+}
+
+export function firstLinkReminderEmail(env, base, name) {
+  const b = esc(brand(env));
+  return {
+    subject: 'Need a hand with your first link?',
+    html: `<p>Hi ${esc(name)},</p>
+<p>You signed up for ${b} but have not created a link yet. It takes about 2 minutes:</p>
+<ol><li>Copy the click-through URL from Amazon Attribution (or any amazon.com product or Brand Store link).</li>
+<li>Paste it on the <a href="${base}/app/links">Links</a> page and click Create.</li>
+<li>Share the short link in your bio, ads or DMs.</li></ol>
+<p>Not sure where to find the Attribution link? <a href="${base}/app/help#attribution">Here is a short guide</a>, or reply to this email and we will help you set it up.</p>
+<p><a href="${base}/app/links" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Create my first link</a></p>`,
+  };
+}
+
+// Once, about a day after signup (daily cron, signups from the last 3 days), to customers who still have no link.
+async function sendFirstLinkReminders(env) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return;
+  const base = (env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
+  if (!base) return;
+  const res = await env.DB.prepare(`SELECT a.id, a.name, a.email FROM accounts a
+    WHERE a.status = 'active' AND a.created_at < ? AND a.created_at > ?
+      AND NOT EXISTS (SELECT 1 FROM links l WHERE l.account_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM notices n WHERE n.account_id = a.id AND n.kind = 'first_link_reminder')
+    LIMIT 200`).bind(now() - 20 * 3600000, now() - 3 * 86400000).all();
+  for (const a of res.results || []) {
+    await env.DB.prepare(`INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, 'once', 'first_link_reminder')`).bind(a.id).run();
+    const m = firstLinkReminderEmail(env, base, a.name);
+    const ok = await sendEmail(env, a.email, m.subject, m.html);
+    await logEvent(env, a.id, 'email', `first link reminder ${ok ? 'sent' : 'NOT sent'}`);
+  }
+}
+
 async function noticeOnce(env, accountId, kind) {
   const r = await env.DB.prepare('INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, ?, ?)')
     .bind(accountId, monthKey(), kind).run();
@@ -740,8 +789,8 @@ async function handleSignup(request, env, url) {
     .bind(slug, name, email, passHash, now()).first();
 
   const base = origin(env, request);
-  const welcomed = await sendEmail(env, email, `Welcome to ${brand(env)}`,
-    `<p>Hi ${esc(name)},</p><p>Your account is ready. Create your first link in the dashboard: paste your Amazon Attribution link and share the short link in your ads and posts.</p><p><a href="${base}/app">Open your dashboard</a></p><p>Your links look like ${esc(base)}/${esc(slug)}/abc123. The Free plan includes ${fmt(PLANS.free.clickLimit)} clicks per month.</p>`);
+  const welcome = welcomeEmail(env, base, name, slug);
+  const welcomed = await sendEmail(env, email, welcome.subject, welcome.html);
   if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `New signup: ${slug}`, `<p>${esc(name)} (${esc(email)}) signed up.</p>`);
   await logEvent(env, r.id, 'signup', [f.plan === 'pro' ? 'chose Pro on the signup page' : '', welcomed ? 'welcome email sent' : 'welcome email NOT sent'].filter(Boolean).join(', '), request);
 
@@ -1737,5 +1786,6 @@ export default {
       env.DB.prepare('DELETE FROM resets WHERE expires < ?').bind(now()),
       env.DB.prepare('DELETE FROM events WHERE ts < ?').bind(now() - CONFIG.keepClicksDays * 86400000),
     ]);
+    await sendFirstLinkReminders(env);
   },
 };
