@@ -55,7 +55,7 @@
 | STRIPE_WEBHOOK_SECRET | Secret | `whsec_...` |
 | STRIPE_PRICE_PRO | Text | `price_...` от продукта Pro за $10 в месяц |
 | RESEND_API_KEY | Secret | `re_...` |
-| EMAIL_FROM | Text | `GoTracking <billing@gotracking.cc>` |
+| EMAIL_FROM | Text | `GoTracking <support@gotracking.cc>` |
 | SUPPORT_EMAIL | Text | Адрес поддержки, показывается на сайте и в кабинете |
 | LEGAL_NAME | Text | Название вашей компании или ИП для Terms и Privacy |
 | TERMS_URL, PRIVACY_URL | Text | Необязательно. Если не заданы, используются встроенные страницы `/terms` и `/privacy` (это черновики, их нужно проверить). |

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAmazonUrl, toCartUrl, buildAppLinks, detectClient, validSlug, slugify, openPage, verifyStripeSignature, marketplaceOf } from '../worker.js';
+import { overLimitEmail, senderFor } from '../worker.js';
 
 const ATTR = 'maas=maas_adg_api_123_static_9_99&ref_=aa_maas&tag=maas&aa_campaignid=c1&aa_adgroupid=g1&aa_creativeid=cr1';
 
@@ -93,4 +94,19 @@ test('Stripe signature check', async () => {
   assert.equal(await verifyStripeSignature(body, `t=${t},v1=${sig}`, secret), true);
   assert.equal(await verifyStripeSignature(body, `t=${t},v1=${'0'.repeat(64)}`, secret), false);
   assert.equal(await verifyStripeSignature(body, `t=${t - 10000},v1=${sig}`, secret), false);
+});
+
+test('all emails use the EMAIL_FROM address, with an optional personal name', () => {
+  const env = { EMAIL_FROM: 'GoTracking <support@gotracking.cc>', BRAND_NAME: 'GoTracking' };
+  assert.equal(senderFor(env), 'GoTracking <support@gotracking.cc>');
+  assert.equal(senderFor(env, 'Victoria from GoTracking'), 'Victoria from GoTracking <support@gotracking.cc>');
+  assert.equal(senderFor({ EMAIL_FROM: 'support@gotracking.cc' }, 'Victoria'), 'Victoria <support@gotracking.cc>');
+});
+
+test('over-limit email says the links keep running and escapes the client name', () => {
+  const m = overLimitEmail({ BRAND_NAME: 'GoTracking' }, 'https://go.gotracking.cc', '<b>X</b>');
+  assert.match(m.subject, /1,000 clicks, and they keep running/);
+  assert.match(m.html, /not limiting or switching off anything/);
+  assert.match(m.html, /\$10 per month/);
+  assert.ok(m.html.includes('Hi &lt;b&gt;X&lt;/b&gt;,'));
 });

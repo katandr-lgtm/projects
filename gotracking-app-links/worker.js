@@ -507,7 +507,14 @@ async function isOwner(env, request) {
 // Email (Resend)
 // ---------------------------------------------------------------------------
 
-async function sendEmail(env, to, subject, bodyHtml) {
+// All mail goes out from the EMAIL_FROM address. A personal email keeps that address and only changes the name shown.
+export function senderFor(env, name) {
+  if (!name) return env.EMAIL_FROM;
+  const m = /<([^>]+)>/.exec(env.EMAIL_FROM);
+  return `${name} <${m ? m[1] : env.EMAIL_FROM.trim()}>`;
+}
+
+async function sendEmail(env, to, subject, bodyHtml, fromName) {
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !to) {
     console.log('email skipped (Resend not configured):', subject, '->', to);
     return false;
@@ -516,7 +523,7 @@ async function sendEmail(env, to, subject, bodyHtml) {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      from: env.EMAIL_FROM,
+      from: senderFor(env, fromName),
       to: [to],
       subject,
       html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;max-width:560px">${bodyHtml}<p style="color:#777;font-size:13px;margin-top:24px">${esc(brand(env))}</p></div>`,
@@ -533,6 +540,24 @@ async function noticeOnce(env, accountId, kind) {
   return (r.meta && r.meta.changes) > 0;
 }
 
+// Sent once a month to a Free client who passes the click limit. Nothing is limited: the email only suggests Pro.
+export function overLimitEmail(env, base, name) {
+  const b = esc(brand(env));
+  const limit = fmt(PLANS.free.clickLimit);
+  return {
+    fromName: `Victoria from ${brand(env)}`,
+    subject: `Your links passed ${limit} clicks, and they keep running`,
+    html: `<p>Hi ${esc(name)},</p>
+<p>This is Victoria from ${b}. Your links passed <b>${limit}</b> clicks this month. Congratulations, that is a great result!</p>
+<p>That is also the monthly limit of the Free plan, but don't worry: we are not limiting or switching off anything. Your links will continue running as usual.</p>
+<p>If ${b} is useful for your business, I'd really suggest upgrading to Pro. It costs $${PLANS.pro.price} per month and gives you unlimited clicks and priority support. That is a small cost next to what this many clicks to your Amazon products can bring, and it helps us keep improving the service for you.</p>
+<p><a href="${base}/app" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Upgrade in your dashboard</a></p>
+<p>If you have any questions, or something is missing for you, just reply to this email. I will be happy to help.</p>
+<p>We really appreciate your business.</p>
+<p>Best regards,<br>Victoria</p>`,
+  };
+}
+
 async function usageNotices(env, account, clicks, base) {
   const plan = PLANS[account.plan] || PLANS.free;
   if (plan.key === 'free') {
@@ -542,8 +567,9 @@ async function usageNotices(env, account, clicks, base) {
         `<p>Hi ${esc(account.name)},</p><p>Your links got <b>${fmt(clicks)}</b> clicks this month. The Free plan includes ${fmt(plan.clickLimit)} clicks per month.</p><p>Upgrade to Pro for unlimited clicks for $${PLANS.pro.price} per month:</p><p><a href="${base}/app">Open your dashboard</a></p>`);
     }
     if (clicks >= plan.clickLimit && (await noticeOnce(env, account.id, 'over'))) {
-      await sendEmail(env, account.email, `Your links passed ${fmt(plan.clickLimit)} free clicks this month`,
-        `<p>Hi ${esc(account.name)},</p><p>Great news: your links passed <b>${fmt(plan.clickLimit)}</b> clicks this month, the Free plan limit. Your links keep working.</p><p>Please upgrade to Pro ($${PLANS.pro.price} per month, unlimited clicks) to keep using the service at this volume:</p><p><a href="${base}/app">Upgrade in your dashboard</a></p>`);
+      const m = overLimitEmail(env, base, account.name);
+      const ok = await sendEmail(env, account.email, m.subject, m.html, m.fromName);
+      await logEvent(env, account.id, 'email', `over limit email ${ok ? 'sent' : 'NOT sent'}`);
       if (env.OWNER_EMAIL) {
         await sendEmail(env, env.OWNER_EMAIL, `Free client over limit: ${account.slug}`,
           `<p>${esc(account.slug)} (${esc(account.email)}) passed ${fmt(plan.clickLimit)} clicks this month on the Free plan.</p><p><a href="${base}/owner">Owner page</a></p>`);
