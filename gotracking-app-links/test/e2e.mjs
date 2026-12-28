@@ -33,6 +33,18 @@ assert.ok(r.text.includes('Free plan'));
 const saved = jar; jar = '';
 r = await req('/signup', { method: 'POST', body: { name: 'X', slug, email: `other${slug}@example.com`, password: 'password123' } });
 assert.equal(r.status, 400); assert.ok(r.text.includes('taken'));
+
+// The upgrade link from an email opens the billing page, also after login (and after a wrong password)
+r = await req('/app/billing');
+assert.equal(r.loc, '/login?next=%2Fapp%2Fbilling');
+r = await req(r.loc);
+assert.ok(r.text.includes('name="next" value="/app/billing"'), 'login keeps the page');
+r = await req('/login', { method: 'POST', body: { email: `${slug}@example.com`, password: 'wrong-one', next: '/app/billing' } });
+assert.ok(r.loc.includes('next=%2Fapp%2Fbilling') && r.loc.includes('err='));
+r = await req('/login', { method: 'POST', body: { email: `${slug}@example.com`, password: 'password123', next: '/app/billing' } });
+assert.equal(r.loc, '/app/billing');
+r = await req(r.loc);
+assert.equal(r.status, 200); assert.ok(r.text.includes('Plan and billing'));
 jar = saved;
 
 // Create links

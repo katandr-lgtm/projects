@@ -551,7 +551,7 @@ export function overLimitEmail(env, base, name) {
 <p>This is Victoria from ${b}. Your links passed <b>${limit}</b> clicks this month. Congratulations, that is a great result!</p>
 <p>That is also the monthly limit of the Free plan, but don't worry: we are not limiting or switching off anything. Your links will continue running as usual.</p>
 <p>If ${b} is useful for your business, I'd really suggest upgrading to Pro. It costs $${PLANS.pro.price} per month and gives you unlimited clicks and priority support. That is a small cost next to what this many clicks to your Amazon products can bring, and it helps us keep improving the service for you.</p>
-<p><a href="${base}/app" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Upgrade in your dashboard</a></p>
+<p><a href="${base}/app/billing" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Upgrade in your dashboard</a></p>
 <p>If you have any questions, or something is missing for you, just reply to this email. I will be happy to help.</p>
 <p>We really appreciate your business.</p>
 <p>Best regards,<br>Victoria</p>`,
@@ -564,7 +564,7 @@ async function usageNotices(env, account, clicks, base) {
     const warnAt = Math.floor(plan.clickLimit * CONFIG.warnShare);
     if (clicks >= warnAt && clicks < plan.clickLimit && (await noticeOnce(env, account.id, 'warn'))) {
       await sendEmail(env, account.email, `You have used ${fmt(clicks)} of ${fmt(plan.clickLimit)} free clicks this month`,
-        `<p>Hi ${esc(account.name)},</p><p>Your links got <b>${fmt(clicks)}</b> clicks this month. The Free plan includes ${fmt(plan.clickLimit)} clicks per month.</p><p>Upgrade to Pro for unlimited clicks for $${PLANS.pro.price} per month:</p><p><a href="${base}/app">Open your dashboard</a></p>`);
+        `<p>Hi ${esc(account.name)},</p><p>Your links got <b>${fmt(clicks)}</b> clicks this month. The Free plan includes ${fmt(plan.clickLimit)} clicks per month.</p><p>Upgrade to Pro for unlimited clicks for $${PLANS.pro.price} per month:</p><p><a href="${base}/app/billing">Upgrade to Pro</a></p>`);
     }
     if (clicks >= plan.clickLimit && (await noticeOnce(env, account.id, 'over'))) {
       const m = overLimitEmail(env, base, account.name);
@@ -720,9 +720,16 @@ s.addEventListener('input',function(){touched=true;v.textContent=s.value||'acme'
   return layout(env, 'Create your account', body, { nav: '<a class="login" href="/login">Log in</a>' });
 }
 
+// Workspace page to open after login, so links in emails still lead there when the client is logged out.
+// Only our own /app pages are allowed.
+export function afterLogin(next) {
+  return /^\/app(\/[a-z0-9]+)*$/.test(String(next || '')) ? String(next) : '/app';
+}
+
 function loginPage(env, url) {
+  const next = afterLogin(url.searchParams.get('next'));
   const body = `<div class="card"><h1>Welcome back</h1><p class="muted">Log in to your workspace.</p>${flash(url)}
-<form method="post" action="/login"><label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="email">
+<form method="post" action="/login">${next === '/app' ? '' : `<input type="hidden" name="next" value="${esc(next)}">`}<label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="email">
 <label for="password">Password</label><input id="password" name="password" type="password" required autocomplete="current-password">
 <p style="margin-top:20px"><button class="btn lg block">Log in</button></p></form>
 <p class="small center" style="margin:0"><a href="/forgot">Forgot your password?</a> &nbsp;·&nbsp; <a href="/signup"><b>Create an account</b></a></p></div>`;
@@ -778,14 +785,15 @@ async function handleSignup(request, env, url) {
 
 async function handleLogin(request, env) {
   const f = await form(request);
+  const next = afterLogin(f.next);
   const email = String(f.email || '').trim().toLowerCase();
   const account = await env.DB.prepare('SELECT * FROM accounts WHERE email = ?').bind(email).first();
   if (!account || !(await checkPassword(String(f.password || ''), account.pass_hash))) {
     if (account) await logEvent(env, account.id, 'login_failed', '', request);
-    return back('/login', { err: 'Wrong email or password.' });
+    return back('/login', { ...(next === '/app' ? {} : { next }), err: 'Wrong email or password.' });
   }
   await logEvent(env, account.id, 'login', '', request);
-  return redirect('/app', { 'Set-Cookie': await makeSession(env, account) });
+  return redirect(next, { 'Set-Cookie': await makeSession(env, account) });
 }
 
 async function handleForgot(request, env) {
@@ -1355,7 +1363,7 @@ async function stripeWebhook(request, env) {
       if ((a.sub_status || '') !== (deleted ? 'canceled' : obj.status)) await logEvent(env, a.id, 'subscription', deleted ? 'canceled' : String(obj.status || ''));
       if (a.plan === 'pro' && !active) {
         await sendEmail(env, a.email, 'Your account is back on the Free plan',
-          `<p>Hi ${esc(a.name)},</p><p>Your Pro subscription ended, so your account is on the Free plan now. Your links keep working, with ${fmt(PLANS.free.clickLimit)} clicks per month included.</p><p><a href="${base}/app">Upgrade again any time</a></p>`);
+          `<p>Hi ${esc(a.name)},</p><p>Your Pro subscription ended, so your account is on the Free plan now. Your links keep working, with ${fmt(PLANS.free.clickLimit)} clicks per month included.</p><p><a href="${base}/app/billing">Upgrade again any time</a></p>`);
       }
     }
   }
@@ -1681,7 +1689,10 @@ async function route(request, env, ctx) {
   if (path === '/app' || path.startsWith('/app/')) {
     if (!env.APP_SECRET) return html(messagePage(env, 'Not set up', 'Set the APP_SECRET secret first.'), 500);
     const account = await currentAccount(env, request);
-    if (!account) return redirect('/login');
+    if (!account) {
+      const next = method === 'GET' ? afterLogin(path) : '/app';
+      return next === '/app' ? redirect('/login') : back('/login', { next });
+    }
     if (method === 'GET') {
       const pageName = path === '/app' ? 'Overview' : path === '/app/links' ? 'Links'
         : /^\/app\/links\/\d+$/.test(path) ? 'Link details'

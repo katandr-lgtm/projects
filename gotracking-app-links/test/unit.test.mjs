@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAmazonUrl, toCartUrl, buildAppLinks, detectClient, validSlug, slugify, openPage, verifyStripeSignature, marketplaceOf } from '../worker.js';
-import { overLimitEmail, senderFor } from '../worker.js';
+import { afterLogin, overLimitEmail, senderFor } from '../worker.js';
 
 const ATTR = 'maas=maas_adg_api_123_static_9_99&ref_=aa_maas&tag=maas&aa_campaignid=c1&aa_adgroupid=g1&aa_creativeid=cr1';
 
@@ -108,5 +108,11 @@ test('over-limit email says the links keep running and escapes the client name',
   assert.match(m.subject, /1,000 clicks, and they keep running/);
   assert.match(m.html, /not limiting or switching off anything/);
   assert.match(m.html, /\$10 per month/);
+  assert.ok(m.html.includes('href="https://go.gotracking.cc/app/billing"'), 'button opens the upgrade page');
   assert.ok(m.html.includes('Hi &lt;b&gt;X&lt;/b&gt;,'));
+});
+
+test('after login only our own workspace pages are opened', () => {
+  assert.equal(afterLogin('/app/billing'), '/app/billing');
+  for (const bad of [undefined, '', '/owner', '//evil.com', 'https://evil.com', '/app/../owner', '/app//evil.com', '/application']) assert.equal(afterLogin(bad), '/app');
 });
