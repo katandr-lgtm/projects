@@ -108,6 +108,8 @@ test('over-limit email says the links keep running and escapes the client name',
   assert.match(m.subject, /1,000 clicks, and they keep running/);
   assert.match(m.html, /not limiting or switching off anything/);
   assert.match(m.html, /\$10 per month/);
+  assert.match(m.html, /Victoria from GoTracking Amazon deep links/);
+  assert.equal(m.footer, 'GoTracking Amazon deep links');
   assert.ok(m.html.includes('href="https://go.gotracking.cc/app/billing"'), 'button opens the upgrade page');
   assert.ok(m.html.includes('Hi &lt;b&gt;X&lt;/b&gt;,'));
 });
