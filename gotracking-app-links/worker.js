@@ -12,6 +12,9 @@
 
 import { PLANS, MARKETPLACES } from './config.js';
 import { esc, fmt, appLayout, plainLayout, ICONS, FAVICON_SVG } from './ui.js';
+import {
+  welcomeEmail, firstLinkReminderEmail, nearLimitEmail, overLimitEmail, doubleLimitEmail, proStartedEmail, proEndedEmail, resetEmail,
+} from './emails.js';
 import qrcode from 'qrcode-generator';
 import { homePage, pricingPage, guidePage, termsPage, privacyPage, sitemapXml } from './site.js';
 import { urlgeniusPage, instagramPage, tiktokPage } from './seo.js';
@@ -515,7 +518,7 @@ export function senderFor(env, name) {
   return `${name} <${m ? m[1] : env.EMAIL_FROM.trim()}>`;
 }
 
-async function sendEmail(env, to, subject, bodyHtml, { fromName, tagline } = {}) {
+async function sendEmail(env, to, subject, bodyHtml, fromName) {
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !to) {
     console.log('email skipped (Resend not configured):', subject, '->', to);
     return false;
@@ -527,42 +530,17 @@ async function sendEmail(env, to, subject, bodyHtml, { fromName, tagline } = {})
       from: senderFor(env, fromName),
       to: [to],
       subject,
-      html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;max-width:560px">${bodyHtml}<p style="color:#777;font-size:13px;margin-top:24px">${esc(brand(env))}${tagline ? `<br>${esc(tagline)}` : ''}</p></div>`,
+      html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;max-width:560px">${bodyHtml}<p style="color:#777;font-size:13px;margin-top:24px">${esc(brand(env))}</p></div>`,
     }),
   });
   if (!res.ok) console.log('Resend error', res.status, await res.text());
   return res.ok;
 }
 
-// Send each notice at most once per account per month.
-// Onboarding emails. Short, plain, one clear next step each.
-export function welcomeEmail(env, base, name, slug) {
-  const b = esc(brand(env));
-  return {
-    subject: `Welcome to ${brand(env)}: create your first link in 2 minutes`,
-    html: `<p>Hi ${esc(name)},</p>
-<p>Your ${b} account is ready. Here is how to get your first link working:</p>
-<p><b>1. Copy your Amazon Attribution link.</b><br>In Amazon Attribution, create a tag for your channel (for example "Instagram"), choose your product or Brand Store page, and copy the click-through URL. It looks like this:<br><span style="font-family:monospace;font-size:13px;color:#555">https://www.amazon.com/dp/B0XXXXXXXX?maas=maas_adg_...&amp;ref_=aa_maas&amp;tag=maas</span></p>
-<p><b>2. Paste it in ${b}.</b><br>Open <a href="${base}/app/links">Links</a>, paste the full URL and click Create. Please paste the full amazon.com URL, not a short amzn.to link.</p>
-<p><b>3. Share your short link.</b><br>You get a link like <b>${esc(base.replace(/^https?:\/\//, ''))}/${esc(slug)}/abc123</b>. Put it in your bio, ads, posts or DMs. On a phone it opens the Amazon app, and the Attribution tag stays on, so sales count toward your Brand Referral Bonus.</p>
-<p>Tip: send the link to yourself in Instagram or WhatsApp and tap it to test.</p>
-<p><a href="${base}/app/links" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Create my first link</a></p>
-<p>The Free plan includes ${fmt(PLANS.free.clickLimit)} clicks per month. Need help? Just reply to this email.</p>`,
-  };
-}
-
-export function firstLinkReminderEmail(env, base, name) {
-  const b = esc(brand(env));
-  return {
-    subject: 'Need a hand with your first link?',
-    html: `<p>Hi ${esc(name)},</p>
-<p>You signed up for ${b} but have not created a link yet. It takes about 2 minutes:</p>
-<ol><li>Copy the click-through URL from Amazon Attribution (or any amazon.com product or Brand Store link).</li>
-<li>Paste it on the <a href="${base}/app/links">Links</a> page and click Create.</li>
-<li>Share the short link in your bio, ads or DMs.</li></ol>
-<p>Not sure where to find the Attribution link? <a href="${base}/app/help#attribution">Here is a short guide</a>, or reply to this email and we will help you set it up.</p>
-<p><a href="${base}/app/links" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Create my first link</a></p>`,
-  };
+// Send one of the client emails from emails.js and note the result in the client's activity.
+async function sendClientEmail(env, account, what, m) {
+  const ok = await sendEmail(env, account.email, m.subject, m.html, m.from);
+  await logEvent(env, account.id, 'email', `${what} ${ok ? 'sent' : 'NOT sent'}`);
 }
 
 // Once, about a day after signup (daily cron, signups from the last 3 days), to customers who still have no link.
@@ -577,49 +555,29 @@ async function sendFirstLinkReminders(env) {
     LIMIT 200`).bind(now() - 20 * 3600000, now() - 3 * 86400000).all();
   for (const a of res.results || []) {
     await env.DB.prepare(`INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, 'once', 'first_link_reminder')`).bind(a.id).run();
-    const m = firstLinkReminderEmail(env, base, a.name);
-    const ok = await sendEmail(env, a.email, m.subject, m.html);
-    await logEvent(env, a.id, 'email', `first link reminder ${ok ? 'sent' : 'NOT sent'}`);
+    await sendClientEmail(env, a, 'first link reminder', firstLinkReminderEmail(env, base, a.name));
   }
 }
 
+// Send each notice at most once per account per month.
 async function noticeOnce(env, accountId, kind) {
   const r = await env.DB.prepare('INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, ?, ?)')
     .bind(accountId, monthKey(), kind).run();
   return (r.meta && r.meta.changes) > 0;
 }
 
-// Sent once a month to a Free client who passes the click limit. Nothing is limited: the email only suggests Pro.
-export function overLimitEmail(env, base, name) {
-  const b = esc(brand(env));
-  const limit = fmt(PLANS.free.clickLimit);
-  return {
-    fromName: `Victoria from ${brand(env)}`,
-    tagline: 'Deep links for your Amazon store',
-    subject: `Your links passed ${limit} clicks, and they keep running`,
-    html: `<p>Hi ${esc(name)},</p>
-<p>This is Victoria from ${b}. Your links passed <b>${limit}</b> clicks this month. Congratulations, that is a great result!</p>
-<p>That is also the monthly limit of the Free plan, but don't worry: we are not limiting or switching off anything. Your links will continue running as usual.</p>
-<p>If ${b} is useful for your business, I'd really suggest upgrading to Pro. It costs $${PLANS.pro.price} per month and gives you unlimited clicks and priority support. That is a small cost next to what this many clicks to your Amazon products can bring, and it helps us keep improving the service for you.</p>
-<p><a href="${base}/app/billing" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Upgrade in your dashboard</a></p>
-<p>If you have any questions, or something is missing for you, just reply to this email. I will be happy to help.</p>
-<p>We really appreciate your business.</p>
-<p>Best regards,<br>Victoria</p>`,
-  };
-}
-
-async function usageNotices(env, account, clicks, base) {
+export async function usageNotices(env, account, clicks, base) {
   const plan = PLANS[account.plan] || PLANS.free;
   if (plan.key === 'free') {
     const warnAt = Math.floor(plan.clickLimit * CONFIG.warnShare);
     if (clicks >= warnAt && clicks < plan.clickLimit && (await noticeOnce(env, account.id, 'warn'))) {
-      await sendEmail(env, account.email, `You have used ${fmt(clicks)} of ${fmt(plan.clickLimit)} free clicks this month`,
-        `<p>Hi ${esc(account.name)},</p><p>Your links got <b>${fmt(clicks)}</b> clicks this month. The Free plan includes ${fmt(plan.clickLimit)} clicks per month.</p><p>Upgrade to Pro for unlimited clicks for $${PLANS.pro.price} per month:</p><p><a href="${base}/app/billing">Upgrade to Pro</a></p>`);
+      await sendClientEmail(env, account, 'near limit email', nearLimitEmail(env, base, account.name, clicks));
     }
-    if (clicks >= plan.clickLimit && (await noticeOnce(env, account.id, 'over'))) {
-      const m = overLimitEmail(env, base, account.name);
-      const ok = await sendEmail(env, account.email, m.subject, m.html, m);
-      await logEvent(env, account.id, 'email', `over limit email ${ok ? 'sent' : 'NOT sent'}`);
+    if (clicks >= plan.clickLimit * 2 && (await noticeOnce(env, account.id, 'double'))) {
+      await sendClientEmail(env, account, 'double limit email', doubleLimitEmail(env, base, account.name));
+    }
+    if (clicks >= plan.clickLimit && clicks < plan.clickLimit * 2 && (await noticeOnce(env, account.id, 'over'))) {
+      await sendClientEmail(env, account, 'over limit email', overLimitEmail(env, base, account.name));
       if (env.OWNER_EMAIL) {
         await sendEmail(env, env.OWNER_EMAIL, `Free client over limit: ${account.slug}`,
           `<p>${esc(account.slug)} (${esc(account.email)}) passed ${fmt(plan.clickLimit)} clicks this month on the Free plan.</p><p><a href="${base}/owner">Owner page</a></p>`);
@@ -823,8 +781,8 @@ async function handleSignup(request, env, url) {
     .bind(slug, name, email, passHash, now()).first();
 
   const base = origin(env, request);
-  const welcome = welcomeEmail(env, base, name, slug);
-  const welcomed = await sendEmail(env, email, welcome.subject, welcome.html);
+  const welcome = welcomeEmail(env, base, name);
+  const welcomed = await sendEmail(env, email, welcome.subject, welcome.html, welcome.from);
   if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `New signup: ${slug}`, `<p>${esc(name)} (${esc(email)}) signed up.</p>`);
   await logEvent(env, r.id, 'signup', [f.plan === 'pro' ? 'chose Pro on the signup page' : '', welcomed ? 'welcome email sent' : 'welcome email NOT sent'].filter(Boolean).join(', '), request);
 
@@ -855,8 +813,8 @@ async function handleForgot(request, env) {
     await env.DB.prepare('INSERT INTO resets (token_hash, account_id, expires) VALUES (?, ?, ?)')
       .bind(await sha256Hex(token), account.id, now() + CONFIG.resetHours * 3600000).run();
     const link = `${origin(env, request)}/reset?token=${token}`;
-    await sendEmail(env, account.email, 'Reset your password',
-      `<p>Hi ${esc(account.name)},</p><p>Use this link to choose a new password. It works for ${CONFIG.resetHours} hours.</p><p><a href="${link}">Choose a new password</a></p><p>If you did not ask for this, ignore this email.</p>`);
+    const m = resetEmail(env, link, account.name, CONFIG.resetHours);
+    await sendEmail(env, account.email, m.subject, m.html, m.from);
     await logEvent(env, account.id, 'forgot', '', request);
   }
   return back('/forgot', { ok: 'If this email has an account, a reset link is on its way.' });
@@ -1397,7 +1355,7 @@ async function stripeWebhook(request, env) {
       const a = await accountById(env, id);
       await logEvent(env, id, 'subscription', 'paid: Pro started');
       if (a) {
-        await sendEmail(env, a.email, `You are on ${brand(env)} Pro`, `<p>Hi ${esc(a.name)},</p><p>Thank you! Your Pro plan is active: unlimited clicks on all your links.</p><p><a href="${base}/app">Open your dashboard</a></p>`);
+        await sendClientEmail(env, a, 'Pro welcome email', proStartedEmail(env, base, a.name));
         if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `New Pro client: ${a.slug}`, `<p>${esc(a.slug)} (${esc(a.email)}) started paying.</p>`);
       }
     }
@@ -1412,8 +1370,7 @@ async function stripeWebhook(request, env) {
         .bind(active ? 'pro' : 'free', deleted ? 'canceled' : obj.status, obj.customer, active ? obj.id : null, a.id).run();
       if ((a.sub_status || '') !== (deleted ? 'canceled' : obj.status)) await logEvent(env, a.id, 'subscription', deleted ? 'canceled' : String(obj.status || ''));
       if (a.plan === 'pro' && !active) {
-        await sendEmail(env, a.email, 'Your account is back on the Free plan',
-          `<p>Hi ${esc(a.name)},</p><p>Your Pro subscription ended, so your account is on the Free plan now. Your links keep working, with ${fmt(PLANS.free.clickLimit)} clicks per month included.</p><p><a href="${base}/app/billing">Upgrade again any time</a></p>`);
+        await sendClientEmail(env, a, 'Pro ended email', proEndedEmail(env, base, a.name));
       }
     }
   }
