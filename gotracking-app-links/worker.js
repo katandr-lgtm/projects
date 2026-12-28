@@ -514,7 +514,7 @@ export function senderFor(env, name) {
   return `${name} <${m ? m[1] : env.EMAIL_FROM.trim()}>`;
 }
 
-async function sendEmail(env, to, subject, bodyHtml, { fromName, footer } = {}) {
+async function sendEmail(env, to, subject, bodyHtml, { fromName, tagline } = {}) {
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !to) {
     console.log('email skipped (Resend not configured):', subject, '->', to);
     return false;
@@ -526,7 +526,7 @@ async function sendEmail(env, to, subject, bodyHtml, { fromName, footer } = {}) 
       from: senderFor(env, fromName),
       to: [to],
       subject,
-      html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;max-width:560px">${bodyHtml}<p style="color:#777;font-size:13px;margin-top:24px">${esc(footer || brand(env))}</p></div>`,
+      html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;max-width:560px">${bodyHtml}<p style="color:#777;font-size:13px;margin-top:24px">${esc(brand(env))}${tagline ? `<br>${esc(tagline)}` : ''}</p></div>`,
     }),
   });
   if (!res.ok) console.log('Resend error', res.status, await res.text());
@@ -546,10 +546,10 @@ export function overLimitEmail(env, base, name) {
   const limit = fmt(PLANS.free.clickLimit);
   return {
     fromName: `Victoria from ${brand(env)}`,
-    footer: `${brand(env)} Amazon deep links`,
+    tagline: 'Deep links for your Amazon store',
     subject: `Your links passed ${limit} clicks, and they keep running`,
     html: `<p>Hi ${esc(name)},</p>
-<p>This is Victoria from ${b} Amazon deep links. Your links passed <b>${limit}</b> clicks this month. Congratulations, that is a great result!</p>
+<p>This is Victoria from ${b}. Your links passed <b>${limit}</b> clicks this month. Congratulations, that is a great result!</p>
 <p>That is also the monthly limit of the Free plan, but don't worry: we are not limiting or switching off anything. Your links will continue running as usual.</p>
 <p>If ${b} is useful for your business, I'd really suggest upgrading to Pro. It costs $${PLANS.pro.price} per month and gives you unlimited clicks and priority support. That is a small cost next to what this many clicks to your Amazon products can bring, and it helps us keep improving the service for you.</p>
 <p><a href="${base}/app/billing" style="display:inline-block;background:#5b3df5;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">Upgrade in your dashboard</a></p>
