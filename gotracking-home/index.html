@@ -51,12 +51,13 @@ footer{color:var(--mute);font-size:15px;padding-block:36px!important}
 footer div{display:flex;flex-wrap:wrap;gap:2px 26px;margin-bottom:16px}
 footer a{min-height:44px;display:inline-flex;align-items:center}
 footer p{max-width:85ch}
-@media(max-width:800px){.first,.service,.cols{grid-template-columns:minmax(0,1fr)}.first{padding-top:12px}nav .x{display:none}}
+@media(max-width:800px){.first,.service,.cols{grid-template-columns:minmax(0,1fr)}.first{padding-top:12px}nav{gap:0 18px;padding:12px 0}.logo{flex-basis:100%}nav .s{font-size:14px}}
+@media(max-width:900px){nav .x{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style></head><body>
 <header class="band hero">
 <nav aria-label="Main"><a class="logo" href="#top" id="top"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#fff"/><path d="M10.5 21.5l11-11M13 10.5h8.5V19" stroke="#5b3df5" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>GoTracking</a>
-<a href="#services">Services</a><a class="x" href="#tracked">What we track</a><a class="x" href="#contact">Contact</a></nav>
+<a class="s" href="https://go.gotracking.cc/">Amazon deep links</a><a class="s" href="https://efficientconnector.gotracking.cc/">EfficientConnector</a><a class="s" href="#afftrackhub">AffTrackHub</a><a class="x" href="#tracked">What we track</a><a class="x" href="#contact">Contact</a></nav>
 <div class="first"><div><h1>All-in-one tracking software</h1>
 <p>One home for the services that track your business. Follow your Amazon links from the first tap today. Company data in Google Sheets and affiliate partner tracking come next.</p>
 <a class="btn" href="#services">See the services</a></div>
@@ -75,7 +76,7 @@ footer p{max-width:85ch}
 <ul class="facts"><li>Works on iPhone and Android, and falls back to the browser when the app is missing</li><li>22 Amazon marketplaces</li><li>Change where a link goes without reposting it</li><li>Free up to 1,000 clicks a month, then $10 a month</li></ul></article>
 <article class="service"><div><h3>EfficientConnector</h3><p class="sub"><span>In preparation</span></p><p>Takes data from your company's database and puts it into an ordinary Google spreadsheet on a schedule. Open the sheet in the morning and the numbers are already up to date.</p><a class="btn alt" href="https://efficientconnector.gotracking.cc/">Read about EfficientConnector</a></div>
 <ul class="facts"><li>Starts with Amazon Redshift, with other sources added one by one</li><li>Read-only access to your data</li><li>Runs on your company's own server</li><li>Set up once by a technical person</li></ul></article>
-<article class="service"><div><h3>AffTrackHub</h3><p class="sub">Affiliate Performance Center <span>In preparation</span></p><p>Bring new affiliate partners on board, give them offers, follow the traffic they send and pay them automatically for the results.</p><a class="btn alt" href="#contact">Ask about it</a></div>
+<article class="service" id="afftrackhub"><div><h3>AffTrackHub</h3><p class="sub">Affiliate Performance Center <span>In preparation</span></p><p>Bring new affiliate partners on board, give them offers, follow the traffic they send and pay them automatically for the results.</p><a class="btn alt" href="#contact">Ask about it</a></div>
 <ul class="facts"><li>Partner sign-up, offers and automated payouts</li><li>Clicks, conversions, revenue and profit by partner</li><li>It will have its own address on gotracking.cc</li></ul></article>
 </section>
 <section class="band soft" id="tracked"><h2>What you can track</h2>
