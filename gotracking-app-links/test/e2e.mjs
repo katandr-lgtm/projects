@@ -173,6 +173,10 @@ assert.ok(r.text.includes('Link paused'));
 await req(`/owner/accounts/${accountRow.id}`, { method: 'POST', body: { action: 'activate' } });
 r = await req('/owner');
 assert.ok(r.text.includes('MRR'));
+assert.ok(r.text.includes('Upgrade attempts') && r.text.includes('Emails by type') && r.text.includes('Latest emails'));
+assert.ok(r.text.includes('Was on Pro, stopped'));
+r = await req(`/owner/accounts/${accountRow.id}`);
+for (const t of ['Emails sent to this customer', 'Welcome', '1,000 clicks', 'Pro started', 'Pro ended', 'Was on Pro, stopped']) assert.ok(r.text.includes(t), t);
 jar = userJar;
 
 // Cross-site POST is refused

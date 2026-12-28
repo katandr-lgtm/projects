@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parseAmazonUrl, toCartUrl, buildAppLinks, detectClient, validSlug, slugify, openPage, verifyStripeSignature, marketplaceOf } from '../worker.js';
 import { afterLogin, senderFor, usageNotices } from '../worker.js';
 import * as emails from '../emails.js';
+import { emailLog, upgradeState } from '../owner-stats.js';
 
 const ATTR = 'maas=maas_adg_api_123_static_9_99&ref_=aa_maas&tag=maas&aa_campaignid=c1&aa_adgroupid=g1&aa_creativeid=cr1';
 
@@ -142,4 +143,41 @@ test('a Free client gets one email at 800, 1,000 and 2,000 clicks, from support@
 test('after login only our own workspace pages are opened', () => {
   assert.equal(afterLogin('/app/billing'), '/app/billing');
   for (const bad of [undefined, '', '/owner', '//evil.com', 'https://evil.com', '/app/../owner', '/app//evil.com', '/application']) assert.equal(afterLogin(bad), '/app');
+});
+
+test('owner page email log: results, old notices without a time, no doubles', () => {
+  const t = Date.UTC(2026, 11, 10);
+  const log = emailLog([
+    { account_id: 1, ts: t, type: 'signup', detail: 'chose Pro on the signup page, welcome email NOT sent' },
+    { account_id: 1, ts: t + 1, type: 'email', detail: 'over limit email sent' },
+    { account_id: 1, ts: t + 2, type: 'forgot', detail: '' },
+    { account_id: 1, ts: t + 3, type: 'forgot', detail: 'password reset email sent' },
+    { account_id: 1, ts: t + 4, type: 'email', detail: 'first link reminder sent' },
+    { account_id: 2, ts: t, type: 'signup', detail: '' },
+  ], [
+    { account_id: 1, month: '2026-12', kind: 'over' }, { account_id: 1, month: '2026-11', kind: 'over' },
+    { account_id: 1, month: 'once', kind: 'first_link_reminder' }, { account_id: 1, month: '2026-12', kind: 'fairuse' },
+  ]);
+  assert.deepEqual(log.map((m) => [m.name, m.ok, m.ts ? m.ts - t : m.month]), [
+    ['First link reminder', true, 4], ['Password reset', true, 3], ['Password reset', null, 2], ['1,000 clicks', true, 1], ['Welcome', false, 0], ['1,000 clicks', null, '2026-11'],
+  ]);
+});
+
+test('every email the worker logs is known to the owner page', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../worker.js', import.meta.url), 'utf8');
+  const names = [...src.matchAll(/sendClientEmail\(env, \w+, '([^']+)'/g)].map((m) => m[1]);
+  assert.ok(names.length >= 6);
+  for (const n of names) assert.equal(emailLog([{ account_id: 1, ts: 1, type: 'email', detail: `${n} sent` }], []).length, 1, n);
+});
+
+test('upgrade state: looking is not trying', () => {
+  const s = (a) => { const u = upgradeState({ plan: 'free', ...a }); return [u.label, u.looked, u.tried, u.paid]; };
+  assert.deepEqual(s({}), ['No attempt recorded', false, false, false]);
+  assert.deepEqual(s({ plan_views: 2 }), ['Only looked at the plan page', true, false, false]);
+  assert.deepEqual(s({ checkouts: 1 }), ['Tried, did not pay', true, true, false]);
+  assert.deepEqual(s({ checkout_errors: 1 }), ['Tried, payment page failed', true, true, false]);
+  assert.deepEqual(s({ plan: 'pro' }), ['Pro given by you', false, false, false]);
+  assert.deepEqual(s({ checkouts: 1, paid_events: 1 }), ['Was on Pro, stopped', true, true, true]);
+  assert.deepEqual(s({ plan: 'pro', paying: true, paid_events: 1 }), ['Paying', true, true, true]);
 });
