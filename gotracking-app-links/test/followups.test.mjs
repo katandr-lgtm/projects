@@ -108,39 +108,61 @@ test('every follow-up: Upgrade to Pro opens the billing page, name is escaped, n
   }
 });
 
-test('3,000 to 5,000 clicks: warnings, then the pause one day after the 5,000 clicks email, and the 1st turns links on', async (t) => {
-  const w = await world(t, '2026-12-02T10:00:00Z');
-  w.DB.raw.prepare(`INSERT INTO links (id, account_id, code, dest_url, kind, market, created_at) VALUES (1, 1, 'mug', 'https://www.amazon.com/dp/B000000001?maas=maas_x', 'product', 'amazon.com', 1)`).run();
-  const open = async () => { const r = await w.open(`${BASE}/ann/mug`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120' } }); return r.status === 302 ? 'amazon' : (await r.text()).includes('taking a break') ? 'paused' : r.status; };
-  const last = () => w.sent.at(-1).subject;
-  w.DB.raw.exec(`INSERT INTO notices (account_id, month, kind) VALUES (1, 'once', 'no_followups')`); // unsubscribed clients get the warnings too
-  await w.click(3000); assert.equal(w.sent.length, 0);
-  await w.click(1000); assert.equal(last(), '4,000 clicks! And a small heads-up');
-  await w.click(500); assert.equal(last(), 'So close to 5,000 clicks', 'same day is fine');
-  await w.click(499); await w.click(1); await w.click(1); assert.equal(last(), 'We’ll have to pause your links tomorrow');
-  assert.equal(w.sent.length, 3);
-  assert.ok(w.sent.every((m) => !m.headers && !/nsubscribe/.test(m.html) && !/\u2014|undefined/.test(m.subject + m.html)));
-  w.wait(23); await w.click(1); await w.pauses(); assert.equal(await open(), 'amazon');
-  w.wait(1.1); await w.pauses(); assert.equal(last(), 'Your links are paused. We’re so sorry!'); assert.equal(await open(), 'paused');
-  await w.pauses(); await w.cron(); assert.equal(w.sent.length, 4);
-  w.DB.raw.exec(`UPDATE accounts SET plan = 'pro'`); assert.equal(await open(), 'amazon', 'Pro turns links on at once');
-  w.DB.raw.exec(`UPDATE accounts SET plan = 'free'`); assert.equal(await open(), 'paused');
-  w.wait(24 * 30); assert.equal(await open(), 'amazon', 'a new month');
+const PC = { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120' } };
+const addLink = (w) => w.DB.raw.prepare(`INSERT INTO links (id, account_id, code, dest_url, kind, market, created_at) VALUES (1, 1, 'mug', 'https://www.amazon.com/dp/B000000001?maas=maas_x', 'product', 'amazon.com', 1)`).run();
+const visit = async (w) => { const r = await w.open(`${BASE}/ann/mug`, PC); return r.status === 302 ? 'amazon' : (await r.text()).includes('taking a break') ? 'paused' : r.status; };
+const daily = async (w) => { await w.pauses(); await w.cron(); };
+
+test('warnings at 3,000, 4,000 and 4,500, pause at 5,000, then emails after 1, 2, 3 and 10 days', async (t) => {
+  const w = await world(t, '2026-12-02T10:00:00Z'); addLink(w);
+  await w.click(3000); await w.click(1000); await w.click(500); await w.click(499);
+  assert.deepEqual(w.sent.map((m) => m.subject), ['3,000 clicks, wow!', '4,000 clicks, you’re on fire!', 'So close to 5,000 clicks']);
+  assert.equal(await visit(w), 'amazon');
+  await w.click(1); await w.click(1);
+  assert.equal(w.sent.length, 4); assert.equal(w.sent[3].subject, '5,000 clicks! We had to pause your links'); assert.equal(await visit(w), 'paused');
+  await daily(w); assert.equal(w.sent.length, 4, 'nothing more on the same day');
+  for (let i = 0; i < 20; i++) { w.wait(24); await daily(w); }
+  assert.deepEqual(w.sent.slice(4).map((m) => m.day), ['2026-12-03', '2026-12-04', '2026-12-05', '2026-12-12']);
+  assert.equal(new Set(w.sent.map((m) => m.subject)).size, 8);
+  for (const m of w.sent) {
+    assert.ok(m.headers['List-Unsubscribe'] && m.html.includes('Don’t want to hear from us anymore?') && m.html.includes('/app/billing'));
+    assert.ok(!/\u2014|undefined/.test(m.subject + m.html));
+  }
+  w.DB.raw.exec(`UPDATE accounts SET plan = 'pro'`); assert.equal(await visit(w), 'amazon', 'Pro turns links on at once');
+  w.DB.raw.exec(`UPDATE accounts SET plan = 'free'`); assert.equal(await visit(w), 'paused');
+  w.wait(24 * 15); assert.equal(await visit(w), 'amazon', 'a new month');
 });
 
-test('3,000 clicks email suggests Pro and has Unsubscribe', async (t) => {
-  const w = await world(t, '2026-12-02T10:00:00Z');
-  await w.click(3000);
-  assert.equal(w.sent[0].subject, '3,000 clicks, wow!'); assert.ok(w.sent[0].headers['List-Unsubscribe']);
+test('Unsubscribe stops the whole chain, before and after the pause', async (t) => {
+  const w = await world(t, '2026-12-02T10:00:00Z'); addLink(w);
+  await w.click(5000); w.wait(24); await daily(w); assert.equal(w.sent.length, 2);
+  await w.open(/href="([^"]*unsubscribe[^"]*)"/.exec(w.sent[1].html)[1].replace(/&amp;/g, '&'), { method: 'POST' });
+  for (let i = 0; i < 12; i++) { w.wait(24); await daily(w); }
+  assert.equal(w.sent.length, 2); assert.equal(await visit(w), 'paused');
+  const v = await world(t, '2026-12-02T10:00:00Z'); addLink(v);
+  v.DB.raw.exec(`INSERT INTO notices (account_id, month, kind) VALUES (1, 'once', 'no_followups')`);
+  for (const n of [1000, 2000, 1000, 500, 500]) await v.click(n);
+  assert.equal(await visit(v), 'paused'); w.wait(24); await daily(v); assert.equal(v.sent.length, 0);
 });
 
-test('no pause: email failed, last day of the month, turned back on by the owner', async (t) => {
+test('emails after the pause stop after an upgrade and in a new month', async (t) => {
   const w = await world(t, '2026-12-10T10:00:00Z');
-  w.fail(true); await w.click(5000); w.wait(48); await w.click(1);
-  const n = (k) => w.DB.raw.prepare('SELECT COUNT(*) AS n FROM notices WHERE kind = ?').get(k).n;
-  assert.equal(n('free_pause'), 0, 'never paused without the email');
-  w.fail(false); await w.pauses(); assert.equal(w.sent.at(-1).subject, 'We’ll have to pause your links tomorrow');
-  w.DB.raw.exec(`INSERT INTO notices (account_id, month, kind) VALUES (1, '2026-12', 'pause_off')`);
-  w.wait(25); await w.pauses(); await w.click(1); assert.equal(n('free_pause'), 0);
-  const w2 = await world(t, '2026-12-31T10:00:00Z'); await w2.click(5000); await w2.pauses(); assert.equal(w2.sent.length, 0);
+  await w.click(5000); w.DB.raw.exec(`UPDATE accounts SET plan = 'pro'`); w.wait(24); await daily(w); assert.equal(w.sent.length, 1);
+  const v = await world(t, '2026-12-30T10:00:00Z');
+  await v.click(5000); for (let i = 0; i < 12; i++) { v.wait(24); await daily(v); }
+  assert.deepEqual(v.sent.map((m) => m.day), ['2026-12-30', '2026-12-31']);
+});
+
+test('follow-ups stop from 3,000 clicks', async (t) => {
+  const w = await world(t, '2026-12-02T10:00:00Z');
+  await w.click(3100); for (let i = 0; i < 6; i++) { w.wait(24); await w.click(1); await daily(w); }
+  assert.equal(w.sent.length, 1);
+});
+
+test('no pause if its email failed, and none after the owner turned links back on', async (t) => {
+  const w = await world(t, '2026-12-10T10:00:00Z'); addLink(w);
+  w.fail(true); await w.click(5000); await w.click(1); assert.equal(await visit(w), 'amazon');
+  w.fail(false); w.wait(24); await w.pauses(); assert.equal(await visit(w), 'paused');
+  w.DB.raw.exec(`DELETE FROM notices WHERE kind = 'free_pause'; INSERT INTO notices (account_id, month, kind) VALUES (1, '2026-12', 'pause_off')`);
+  w.wait(24); await daily(w); await w.click(1); assert.equal(await visit(w), 'amazon'); assert.equal(w.sent.length, 1);
 });

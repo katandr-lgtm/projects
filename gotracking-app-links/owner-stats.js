@@ -8,17 +8,18 @@ const EMAIL_NAMES = {
   'near limit email': '800 clicks',
   'over limit email': '1,000 clicks',
   'double limit email': '2,000 clicks',
-  'triple limit email': '3,000 clicks',
-  'pause warning 1 email': '4,000 clicks',
-  'pause warning 2 email': '4,500 clicks',
-  'pause notice email': '5,000 clicks',
-  'links paused email': 'Links paused',
+  'pause warning 1 email': '3,000 clicks',
+  'pause warning 2 email': '4,000 clicks',
+  'pause warning 3 email': '4,500 clicks',
+  'links paused email': '5,000 clicks, links paused',
+  ...Object.fromEntries([1, 2, 3, 4].map((n) => [`after pause ${n} email`, `After the pause ${n}`])),
   'Pro welcome email': 'Pro started',
   'Pro ended email': 'Pro ended',
   'password reset email': 'Password reset',
   ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`follow-up ${n} email`, `Follow-up ${n}`])),
 };
 export const EMAIL_TYPES = Object.values(EMAIL_NAMES);
+const GROUPS = { 'Follow-ups': 'Follow-up', 'After the pause': 'After the pause' };
 
 // The steps of the email flow in the order a customer meets them, for the customer page.
 export const EMAIL_FLOW = [
@@ -26,17 +27,17 @@ export const EMAIL_FLOW = [
   ['First link reminder', '1 to 2 days after signup, if there is no link yet'],
   ['800 clicks', 'Free plan, 800 clicks in a month'],
   ['1,000 clicks', 'Free plan, 1,000 clicks in a month'],
-  ['Follow-ups', 'Free plan, over 1,000 clicks and still getting clicks'],
+  ['Follow-ups', 'Free plan, 1,000 to 3,000 clicks and still getting clicks'],
   ['2,000 clicks', 'Free plan, 2,000 clicks in a month'],
-  ['3,000 clicks', 'Free plan, 3,000 clicks in a month'],
-  ['4,000 clicks', 'Free plan, first warning about the pause'],
-  ['4,500 clicks', 'Free plan, second warning about the pause'],
-  ['5,000 clicks', 'Free plan, says that links pause in one day'],
-  ['Links paused', 'one day after the 5,000 clicks email, if still on Free'],
+  ['3,000 clicks', 'Free plan, first warning about the pause'],
+  ['4,000 clicks', 'Free plan, second warning about the pause'],
+  ['4,500 clicks', 'Free plan, last warning about the pause'],
+  ['5,000 clicks, links paused', 'Free plan, when the links are paused'],
+  ['After the pause', 'while paused: 1, 2, 3 and 10 days later'],
   ['Pro started', 'after the first payment'],
   ['Pro ended', 'when the Pro subscription ends'],
   ['Password reset', 'when they ask for it'],
-].map(([label, when]) => ({ label, when, names: label === 'Follow-ups' ? EMAIL_TYPES.filter((n) => n.startsWith('Follow-up')) : [label] }));
+].map(([label, when]) => ({ label, when, names: GROUPS[label] ? EMAIL_TYPES.filter((n) => n.startsWith(GROUPS[label])) : [label] }));
 
 // Adds ?e=token to our own workspace links in an email, and the invisible picture that tells us it was opened.
 // Other links (password reset, video, turning reminders off) stay as they are.

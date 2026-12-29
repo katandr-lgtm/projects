@@ -17,9 +17,9 @@ function fromVictoria(env, subject, parts) {
   };
 }
 
-// Every email that suggests Pro ends with an Unsubscribe link. `unsubscribe` also goes into the List-Unsubscribe header.
+// Every email about clicks, the pause and Pro ends with an Unsubscribe link. `unsubscribe` also goes into the List-Unsubscribe header.
 function withUnsubscribe(stopUrl, m) {
-  return { ...m, unsubscribe: stopUrl, html: `${m.html}\n<p style="font-size:13px"><a href="${esc(stopUrl)}" style="color:#777">Unsubscribe</a></p>` };
+  return { ...m, unsubscribe: stopUrl, html: `${m.html}\n<p style="font-size:13px;color:#777">Don’t want to hear from us anymore? <a href="${esc(stopUrl)}" style="color:#777">Unsubscribe</a></p>` };
 }
 
 // Right after signup.
@@ -72,52 +72,54 @@ export function doubleLimitEmail(env, base, name, stopUrl) {
   ]));
 }
 
-// Free plan, at three times the monthly limit.
-export function tripleLimitEmail(env, base, name, stopUrl) {
-  return withUnsubscribe(stopUrl, fromVictoria(env, `${fmt(PLANS.free.clickLimit * 3)} clicks, wow!`, [
-    `Hi ${esc(name)}, your links just passed ${fmt(PLANS.free.clickLimit * 3)} clicks this month. That’s three times the Free plan, and we love it!`,
-    `Shall we make it official? Pro is ${PRICE} a month, and clicks are unlimited.`,
-    button(`${base}/app/billing`, 'Upgrade to Pro'),
+// Before the pause: n is 1 at 3,000 clicks, 2 at 4,000 and 3 at 4,500.
+const PAUSE_AT = fmt(PLANS.free.pauseAt);
+
+export function pauseWarningEmail(env, base, name, clicks, n, stopUrl) {
+  const at = fmt(PLANS.free.pauseWarnings[n - 1]);
+  const [subject, first, second] = [
+    [`${at} clicks, wow!`,
+      `your links passed ${at} clicks this month. That’s three times the Free plan, and we love it!`,
+      `A small heads-up: at ${PAUSE_AT} we have to pause Free links. With Pro they just keep going, for ${PRICE} a month.`],
+    [`${at} clicks, you’re on fire!`,
+      `your links passed ${at} clicks this month. At ${PAUSE_AT} we’ll have to pause them, because the Free plan covers ${LIMIT}.`,
+      `Pro is ${PRICE} a month, and you’ll never have to count clicks again.`],
+    [`So close to ${PAUSE_AT} clicks`,
+      `you’re at ${fmt(clicks)} clicks this month. At ${PAUSE_AT} we’ll have to switch your links off.`,
+      `Let’s not let that happen! Pro takes one minute and costs ${PRICE} a month.`],
+  ][n - 1];
+  return withUnsubscribe(stopUrl, fromVictoria(env, subject, [`Hi ${esc(name)}, ${first}`, second, button(`${base}/app/billing`, 'Upgrade to Pro')]));
+}
+
+// At 5,000 clicks, when the links are paused.
+export function linksPausedEmail(env, base, name, stopUrl) {
+  return withUnsubscribe(stopUrl, fromVictoria(env, `${PAUSE_AT} clicks! We had to pause your links`, [
+    `Hi ${esc(name)}, your links reached ${PAUSE_AT} clicks this month. Amazing! But that’s ${PLANS.free.pauseAt / PLANS.free.clickLimit} times the Free limit, so we’re sorry, we had to pause them.`,
+    `Upgrade to Pro for ${PRICE} a month, and they work again right away.`,
+    button(`${base}/app/billing`, 'Turn my links back on'),
+    'Need help? Just reply.',
   ]));
 }
 
-// The four emails about the pause. They tell clients what happens to their links, so unsubscribed clients get them too.
-const PAUSE_AT = fmt(PLANS.free.pauseAt);
+// After the pause, while the links are still paused: one a day for 3 days, then the last one a week later.
+const AFTER_PAUSE_TEXTS = [
+  ['Don’t lose your Amazon bonus',
+    'your links are still paused, and I’d hate for you to miss your Amazon bonus. If your brand is in the Brand Referral Bonus, Amazon gives you back about 10% on average from sales your Attribution links bring.',
+    `Go Pro for ${PRICE} a month, and your links work for you again.`],
+  ['Your shoppers miss the app',
+    'on Pro your links open the Amazon app again, on iPhone and Android. Your shoppers are already logged in there, so buying is easy.',
+    `Unlimited clicks, ${PRICE} a month. Shall we switch them back on?`],
+  ['Everything is still here',
+    'your links, your click stats and your QR codes are all safe. They’re just waiting for you.',
+    `Pro is ${PRICE} a month and takes one minute. You don’t have to change a single link.`],
+  ['One last hello',
+    'I don’t want to bother you, so this is my last email about the pause. Your links are still here, and so am I.',
+    `Whenever you’re ready, Pro is ${PRICE} a month, and they work again right away.`],
+];
 
-// n is 1 at 4,000 clicks and 2 at 4,500.
-export function pauseWarningEmail(env, base, name, clicks, n) {
-  return n === 1
-    ? fromVictoria(env, `${fmt(PLANS.free.pauseWarnings[0])} clicks! And a small heads-up`, [
-      `Hi ${esc(name)}, your links passed ${fmt(PLANS.free.pauseWarnings[0])} clicks this month. You’re on fire!`,
-      `The Free plan covers ${LIMIT}, so at ${PAUSE_AT} we’ll have to pause your links. With Pro they just keep going, for ${PRICE} a month.`,
-      button(`${base}/app/billing`, 'Upgrade to Pro'),
-    ])
-    : fromVictoria(env, `So close to ${PAUSE_AT} clicks`, [
-      `Hi ${esc(name)}, you’re at ${fmt(clicks)} clicks this month. At ${PAUSE_AT} we have to pause links on the Free plan.`,
-      `Let’s not let that happen! Pro takes one minute and costs ${PRICE} a month.`,
-      button(`${base}/app/billing`, 'Upgrade to Pro'),
-      'Any questions? Just reply.',
-    ]);
-}
-
-// At 5,000 clicks, one day before the pause.
-export function pauseNoticeEmail(env, base, name) {
-  return fromVictoria(env, 'We’ll have to pause your links tomorrow', [
-    `Hi ${esc(name)}, your links passed ${PAUSE_AT} clicks this month. Amazing! That’s ${PLANS.free.pauseAt / PLANS.free.clickLimit} times the Free plan, which covers ${LIMIT}.`,
-    `We can’t keep it free at this size, so in one day we’ll have to pause your links. Upgrade to Pro for ${PRICE} a month, and nothing stops.`,
-    button(`${base}/app/billing`, 'Upgrade to Pro'),
-    'Something stopping you? Just reply and tell me.',
-  ]);
-}
-
-// When the links are paused.
-export function linksPausedEmail(env, base, name) {
-  return fromVictoria(env, 'Your links are paused. We’re so sorry!', [
-    `Hi ${esc(name)}, we’re really sorry, but we had to pause your links today.`,
-    `Please come back! Upgrade to Pro for ${PRICE} a month and they work again right away, so you keep getting clicks and your Amazon bonuses.`,
-    button(`${base}/app/billing`, 'Turn my links back on'),
-    'Need help? Just reply.',
-  ]);
+export function afterPauseEmail(env, base, name, n, stopUrl) {
+  const [subject, first, second] = AFTER_PAUSE_TEXTS[n - 1];
+  return withUnsubscribe(stopUrl, fromVictoria(env, subject, [`Hi ${esc(name)}, ${first}`, second, button(`${base}/app/billing`, 'Turn my links back on')]));
 }
 
 // Follow-ups to a Free client who is over the limit and keeps using the service. A different text each time, in this order.

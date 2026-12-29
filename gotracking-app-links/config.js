@@ -1,8 +1,8 @@
 // Plans and marketplaces, shared by the worker and the website pages.
 
-// Free: at pauseAt clicks in a month the client gets an email, and one day later the links are paused until the 1st of the next month.
+// Free: emails at each of pauseWarnings, and at pauseAt clicks in a month the links are paused until the 1st of the next month.
 export const PLANS = {
-  free: { key: 'free', name: 'Free', price: 0, clickLimit: 1000, pauseWarnings: [4000, 4500], pauseAt: 5000, label: '1,000 clicks per month' },
+  free: { key: 'free', name: 'Free', price: 0, clickLimit: 1000, pauseWarnings: [3000, 4000, 4500], pauseAt: 5000, label: '1,000 clicks per month' },
   // Sold as "unlimited". clickLimit is the fair-use cap: crossing it only emails the owner.
   pro: { key: 'pro', name: 'Pro', price: 10, clickLimit: 200000, label: 'Unlimited clicks' },
 };
