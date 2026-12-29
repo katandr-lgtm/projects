@@ -463,7 +463,7 @@ const EVENT_NAMES = {
   profile_updated: 'Changed profile',
   password_changed: 'Changed password',
   email: 'Email to customer',
-  reminders_off: 'Turned off upgrade reminders',
+  reminders_off: 'Unsubscribed from emails about Pro',
 };
 
 function eventContext(request) {
@@ -1597,6 +1597,10 @@ const UPGRADE_COLUMNS = `
         (SELECT COUNT(*) FROM events e WHERE e.account_id = a.id AND e.type = 'signup' AND e.detail LIKE 'chose Pro%') AS chose_pro`;
 const EMAIL_EVENTS_SQL = `SELECT account_id, ts, type, detail FROM events WHERE type IN ('email', 'signup', 'forgot')`;
 
+// Set by the unsubscribe link in the emails that suggest Pro.
+const isUnsubscribed = (notices, id) => (notices || []).some((n) => n.kind === 'no_followups' && n.account_id === id);
+const UNSUBSCRIBED = '<span class="badge warn">Unsubscribed</span>';
+
 const isPayingAccount = (a) => Boolean(a.plan === 'pro' && a.stripe_subscription_id && ACTIVE_STATUSES.has(a.sub_status || ''));
 
 const emailResult = (m) => (m.ok === null ? '<span class="muted">result not recorded</span>' : m.ok ? '<span class="ok">Sent</span>' : '<span class="bad">Failed</span>');
@@ -1740,7 +1744,7 @@ async function ownerPage(env, request, url) {
     const billing = a.stripe_customer_id ? (a.sub_status || '') : '';
     const mails = emailsBy.get(a.id) || [];
     const failed = mails.filter((m) => m.ok === false).length;
-    return `<tr><td><a href="/owner/accounts/${a.id}" style="text-decoration:none"><b>${esc(a.slug)}</b></a><div class="small muted">${esc(a.name)}</div><div class="small muted">${esc(a.email)}</div></td>
+    return `<tr><td><a href="/owner/accounts/${a.id}" style="text-decoration:none"><b>${esc(a.slug)}</b></a><div class="small muted">${esc(a.name)}</div><div class="small muted">${esc(a.email)}</div>${isUnsubscribed(noticeRes.results, a.id) ? `<div>${UNSUBSCRIBED}</div>` : ''}</td>
 <td><span class="${a.stage.cls}">${esc(a.stage.label)}</span>${a.link_errors ? `<div class="small bad">${fmt(a.link_errors)} link error${a.link_errors > 1 ? 's' : ''}</div>` : ''}</td>
 <td><span class="badge">${esc(plan.name)}</span>${billing ? `<div class="small muted">${esc(billing)}</div>` : ''}</td>
 <td><span class="${a.upgrade.cls}">${esc(a.upgrade.label)}</span>${upgradeDetails(a)}</td>
@@ -1803,6 +1807,7 @@ async function ownerAccountPage(env, request, url, id) {
         (SELECT MIN(ts) FROM events WHERE account_id = ?1 AND type = 'link_error') AS first_link_error,
         (SELECT MIN(ts) FROM events WHERE account_id = ?1 AND type = 'checkout_started') AS first_checkout,
         (SELECT MIN(ts) FROM clicks WHERE account_id = ?1) AS first_click,
+        (SELECT MAX(ts) FROM events WHERE account_id = ?1 AND type = 'reminders_off') AS unsubscribed_at,
         (SELECT MAX(ts) FROM events WHERE account_id = ?1) AS last_seen,
         (SELECT detail FROM events WHERE account_id = ?1 AND type = 'signup' LIMIT 1) AS signup_detail`).bind(a.id).first(),
     env.DB.prepare(`SELECT ${UPGRADE_COLUMNS} FROM accounts a WHERE a.id = ?`).bind(a.id).first(),
@@ -1857,6 +1862,8 @@ async function ownerAccountPage(env, request, url, id) {
   if (upgrade.tried && !upgrade.paid && up.checkouts) hints.push('They opened the payment page but did not pay.');
   const hintsHtml = hints.length ? `<div class="card"><h2>What this tells you</h2><ul>${hints.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>` : '';
 
+  const unsubscribed = isUnsubscribed(noticeRes.results, a.id);
+  const offAt = firsts.unsubscribed_at;
   const upgradeHtml = `<div class="card"><h2>Upgrade to Pro</h2><p><b class="${upgrade.cls}">${esc(upgrade.label)}</b></p>${upgradeDetails(up)}</div>`;
 
   // Every step of the email flow in order: what was sent and what happened to it, or that it was not sent.
@@ -1868,14 +1875,13 @@ async function ownerAccountPage(env, request, url, id) {
     const why = step.label === 'Welcome' && beforeTracking ? 'not recorded, they signed up before tracking' : 'not sent';
     return `<tr>${head(step.label)}<td class="small muted" colspan="4">${why}</td></tr>`;
   }).join('');
-  const remindersOff = (noticeRes.results || []).some((n) => n.kind === 'no_followups');
-  const emailHtml = `<div class="card"><h2>Emails to this customer</h2>${remindersOff ? '<p class="warn">They turned off the follow-ups about Pro.</p>' : ''}<div class="scroll"><table style="min-width:760px"><tr><th>Email</th><th>Sent (UTC)</th><th>Delivered</th><th>Opened</th><th>Clicked the button</th></tr>${emailRows}</table></div>
+  const emailHtml = `<div class="card"><h2>Emails to this customer</h2>${unsubscribed ? `<p class="warn">Unsubscribed${offAt ? ` on ${fmtTime(offAt)} UTC` : ''}. They no longer get emails that suggest Pro.</p>` : ''}<div class="scroll"><table style="min-width:760px"><tr><th>Email</th><th>Sent (UTC)</th><th>Delivered</th><th>Opened</th><th>Clicked the button</th></tr>${emailRows}</table></div>
 <p class="small muted" style="margin:8px 0 0">Opens are approximate: some mail apps hide them, and some open every email by themselves. A click is a surer sign.${env.RESEND_WEBHOOK_SECRET ? '' : ' Delivered shows after the Resend webhook is connected.'}</p><p class="small"><a href="mailto:${esc(a.email)}">Write to this customer</a></p></div>`;
 
   const activityHtml = `<div class="card"><h2>Activity</h2>${events.length ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>What</th><th>Details</th><th>Device</th><th>Country</th></tr>${events.map(eventRow).join('')}</table></div>` : `<p class="muted">Nothing recorded yet. Logins, pages opened, link errors and payment steps are recorded since ${ACTIVITY_SINCE}.</p>`}</div>`;
 
   const body = `${flash(url)}<p class="small"><a href="/owner">All customers</a></p>
-<div class="ph"><div><h1>${esc(a.name)} <span class="muted" style="font-weight:400">/${esc(a.slug)}</span></h1><p class="muted">${esc(a.email)} · joined ${fmtTime(a.created_at)} UTC · last seen ${firsts.last_seen ? ago(firsts.last_seen) : 'unknown'} · ${a.status === 'active' ? '<span class="ok">Active</span>' : '<span class="bad">Paused</span>'}</p></div></div>
+<div class="ph"><div><h1>${esc(a.name)} <span class="muted" style="font-weight:400">/${esc(a.slug)}</span></h1><p class="muted">${esc(a.email)} · joined ${fmtTime(a.created_at)} UTC · last seen ${firsts.last_seen ? ago(firsts.last_seen) : 'unknown'} · ${a.status === 'active' ? '<span class="ok">Active</span>' : '<span class="bad">Paused</span>'}${unsubscribed ? ` · ${UNSUBSCRIBED}` : ''}</p></div></div>
 <div class="grid" style="margin-bottom:18px">
 ${stat('Plan', esc(plan.name), billing)}
 ${stat('Links', fmt(links.length), `${fmt(links.filter((l) => !l.disabled).length)} on, ${fmt(links.filter((l) => hasTag(l.dest_url)).length)} with Attribution tag`)}
