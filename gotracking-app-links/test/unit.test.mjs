@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAmazonUrl, toCartUrl, buildAppLinks, detectClient, validSlug, slugify, openPage, verifyStripeSignature, marketplaceOf } from '../worker.js';
+import { afterLogin, senderFor, verifyResendSignature } from '../worker.js';
+import * as emails from '../emails.js';
+import { EMAIL_FLOW, EMAIL_TYPES, emailLog, trackLinks, upgradeState } from '../owner-stats.js';
 
 const ATTR = 'maas=maas_adg_api_123_static_9_99&ref_=aa_maas&tag=maas&aa_campaignid=c1&aa_adgroupid=g1&aa_creativeid=cr1';
 
@@ -93,4 +96,106 @@ test('Stripe signature check', async () => {
   assert.equal(await verifyStripeSignature(body, `t=${t},v1=${sig}`, secret), true);
   assert.equal(await verifyStripeSignature(body, `t=${t},v1=${'0'.repeat(64)}`, secret), false);
   assert.equal(await verifyStripeSignature(body, `t=${t - 10000},v1=${sig}`, secret), false);
+});
+
+test('all emails use the EMAIL_FROM address, with an optional personal name', () => {
+  const env = { EMAIL_FROM: 'GoTracking <support@gotracking.cc>', BRAND_NAME: 'GoTracking' };
+  assert.equal(senderFor(env), 'GoTracking <support@gotracking.cc>');
+  assert.equal(senderFor(env, 'Victoria from GoTracking'), 'Victoria from GoTracking <support@gotracking.cc>');
+  assert.equal(senderFor({ EMAIL_FROM: 'support@gotracking.cc' }, 'Victoria'), 'Victoria <support@gotracking.cc>');
+});
+
+test('every client email: sender, button target, escaped name, no long dash', () => {
+  const env = { BRAND_NAME: 'GoTracking' }; const base = 'https://go.gotracking.cc'; const name = '<b>X</b>'; const stop = `${base}/unsubscribe`;
+  const cases = [
+    [emails.welcomeEmail(env, base, name), '/app/links'], [emails.firstLinkReminderEmail(env, base, name), '/app/links'],
+    [emails.nearLimitEmail(env, base, name, 800, stop), '/app/billing'], [emails.overLimitEmail(env, base, name, stop), '/app/billing'],
+    [emails.doubleLimitEmail(env, base, name, stop), '/app/billing'], [emails.paymentProblemEmail(env, base, name), '/app/billing'],
+    [emails.proEndedEmail(env, base, name), '/app/billing'],
+  ];
+  for (const [m, path] of cases) {
+    assert.equal(m.from, 'Victoria from GoTracking');
+    assert.deepEqual([...m.html.matchAll(/href="([^"]+)"/g)].map((x) => x[1]), m.unsubscribe ? [base + path, stop] : [base + path], m.subject);
+    assert.ok(m.html.includes('Hi &lt;b&gt;X&lt;/b&gt;,') && m.html.includes('<p>Victoria</p>'), m.subject);
+    assert.ok(!/\u2014|undefined|null/.test(m.subject + m.html), m.subject);
+  }
+  assert.ok(emails.resetEmail(env, `${base}/reset?token=abc`, 'Ann', 2).html.includes(`href="${base}/reset?token=abc"`));
+  const video = emails.firstLinkReminderEmail({ ...env, FIRST_LINK_VIDEO_URL: 'https://youtu.be/abc' }, base, name);
+  assert.ok(video.html.includes('<a href="https://youtu.be/abc">how to create your first deep link</a>'));
+});
+
+test('after login only our own workspace pages are opened', () => {
+  assert.equal(afterLogin('/app/billing'), '/app/billing');
+  for (const bad of [undefined, '', '/owner', '//evil.com', 'https://evil.com', '/app/../owner', '/app//evil.com', '/application']) assert.equal(afterLogin(bad), '/app');
+});
+
+test('owner page email log: results, old notices without a time, no doubles', () => {
+  const t = Date.UTC(2026, 11, 10);
+  const log = emailLog([
+    { account_id: 1, ts: t, type: 'signup', detail: 'chose Pro on the signup page, welcome email NOT sent' },
+    { account_id: 1, ts: t + 1, type: 'email', detail: 'over limit email sent' },
+    { account_id: 1, ts: t + 2, type: 'forgot', detail: '' },
+    { account_id: 1, ts: t + 3, type: 'forgot', detail: 'password reset email sent' },
+    { account_id: 1, ts: t + 4, type: 'email', detail: 'first link reminder sent' },
+    { account_id: 2, ts: t, type: 'signup', detail: '' },
+  ], [
+    { account_id: 1, month: '2026-12', kind: 'over' }, { account_id: 1, month: '2026-11', kind: 'over' },
+    { account_id: 1, month: 'once', kind: 'first_link_reminder' }, { account_id: 1, month: '2026-12', kind: 'fairuse' },
+  ]);
+  assert.deepEqual(log.map((m) => [m.name, m.ok, m.ts ? m.ts - t : m.month]), [
+    ['First link reminder', true, 4], ['Password reset', true, 3], ['Password reset', null, 2], ['1,000 clicks', true, 1], ['Welcome', false, 0], ['1,000 clicks', null, '2026-11'],
+  ]);
+});
+
+test('every email the worker logs is known to the owner page', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../worker.js', import.meta.url), 'utf8');
+  const names = [...src.matchAll(/sendClientEmail\(env, \w+, '([^']+)'/g)].map((m) => m[1]);
+  assert.ok(names.length >= 6);
+  for (const n of names) assert.equal(emailLog([{ account_id: 1, ts: 1, type: 'email', detail: `${n} sent` }], []).length, 1, n);
+});
+
+test('upgrade state: looking is not trying', () => {
+  const s = (a) => { const u = upgradeState({ plan: 'free', ...a }); return [u.label, u.looked, u.tried, u.paid]; };
+  assert.deepEqual(s({}), ['No attempt recorded', false, false, false]);
+  assert.deepEqual(s({ plan_views: 2 }), ['Only looked at the plan page', true, false, false]);
+  assert.deepEqual(s({ checkouts: 1 }), ['Tried, did not pay', true, true, false]);
+  assert.deepEqual(s({ checkout_errors: 1 }), ['Tried, payment page failed', true, true, false]);
+  assert.deepEqual(s({ plan: 'pro' }), ['Pro given by you', false, false, false]);
+  assert.deepEqual(s({ checkouts: 1, paid_events: 1 }), ['Was on Pro, stopped', true, true, true]);
+  assert.deepEqual(s({ plan: 'pro', paying: true, paid_events: 1 }), ['Paying', true, true, true]);
+});
+
+test('a stored email replaces its activity entry and its notice', () => {
+  const t = Date.UTC(2026, 11, 29);
+  const row = { account_id: 1, ts: t, name: 'over limit email', ok: 1, opened_at: t + 5, clicked_at: null };
+  const log = emailLog([{ account_id: 1, ts: t + 40, type: 'email', detail: 'over limit email sent' }], [{ account_id: 1, month: '2026-12', kind: 'over' }], [row]);
+  assert.equal(log.length, 1);
+  assert.deepEqual([log[0].name, log[0].ok, log[0].tracked, log[0].opened_at], ['1,000 clicks', true, true, t + 5]);
+  const old = emailLog([{ account_id: 1, ts: t - 86400000, type: 'email', detail: 'over limit email sent' }], [], [row]);
+  assert.deepEqual(old.map((m) => m.tracked), [true, false]);
+});
+
+test('every email type is a step of the flow, once', () => {
+  assert.deepEqual(EMAIL_FLOW.flatMap((s) => s.names).sort(), [...EMAIL_TYPES].sort());
+});
+
+test('email tracking touches only our workspace links', () => {
+  const base = 'https://go.gotracking.cc';
+  const out = trackLinks(`<a href="${base}/app/billing">a</a><a href="${base}/app">b</a><a href="${base}/reset?token=x">c</a><a href="${base}/unsubscribe?a=1">d</a><a href="https://youtu.be/abc">e</a>`, base, 'TOK');
+  assert.deepEqual([...out.matchAll(/href="([^"]+)"/g)].map((m) => m[1]),
+    [`${base}/app/billing?e=TOK`, `${base}/app?e=TOK`, `${base}/reset?token=x`, `${base}/unsubscribe?a=1`, 'https://youtu.be/abc']);
+  assert.ok(out.includes(`src="${base}/e/TOK.gif"`));
+});
+
+test('Resend webhook signature check', async () => {
+  const { createHmac, randomBytes } = await import('node:crypto');
+  const key = randomBytes(24); const secret = 'whsec_' + key.toString('base64');
+  const body = '{"type":"email.delivered"}'; const t = Math.floor(Date.now() / 1000);
+  const sign = (ts) => createHmac('sha256', key).update(`msg_1.${ts}.${body}`).digest('base64');
+  const h = (ts, sig) => new Headers({ 'svix-id': 'msg_1', 'svix-timestamp': String(ts), 'svix-signature': sig });
+  assert.equal(await verifyResendSignature(body, h(t, `v1,AAAA v1,${sign(t)}`), secret), true);
+  assert.equal(await verifyResendSignature(body + ' ', h(t, `v1,${sign(t)}`), secret), false);
+  assert.equal(await verifyResendSignature(body, h(t - 9999, `v1,${sign(t - 9999)}`), secret), false);
+  assert.equal(await verifyResendSignature(body, h(t, `v1,${sign(t)}`), undefined), false);
 });

@@ -6,8 +6,8 @@ compatibility_date = "2025-09-01"
 
 routes = [
   { pattern = "go.gotracking.cc", custom_domain = true },
-  # The root domain and www only redirect (301) to go.gotracking.cc, so there is one address for search engines.
-  { pattern = "gotracking.cc", custom_domain = true },
+  # www only redirects (301) to go.gotracking.cc. The root domain gotracking.cc is not listed on purpose:
+  # it now shows a separate home page, and adding it here would replace that page with the redirect.
   { pattern = "www.gotracking.cc", custom_domain = true },
 ]
 
@@ -25,7 +25,7 @@ GTM_ID = "GTM-MZFHCV5X"
 PUBLIC_ORIGIN = "https://go.gotracking.cc"
 LEGAL_NAME = "Vertex Digital Forge, LLC"
 SUPPORT_EMAIL = "support@gotracking.cc"
-EMAIL_FROM = "GoTracking <hello@gotracking.cc>"
+EMAIL_FROM = "GoTracking <support@gotracking.cc>"
 OWNER_EMAIL = "vertexdigitalforge@gmail.com"
 # Stripe LIVE IDs (switched 2026-11-28).
 STRIPE_PRICE_PRO = "price_1UgqNhH1Mu0UzpQ1hJNtaQ6a"
