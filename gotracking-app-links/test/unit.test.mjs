@@ -110,7 +110,7 @@ test('every client email: sender, button target, escaped name, no long dash', ()
   const cases = [
     [emails.welcomeEmail(env, base, name), '/app/links'], [emails.firstLinkReminderEmail(env, base, name), '/app/links'],
     [emails.nearLimitEmail(env, base, name, 800, stop), '/app/billing'], [emails.overLimitEmail(env, base, name, stop), '/app/billing'],
-    [emails.doubleLimitEmail(env, base, name, stop), '/app/billing'], [emails.proStartedEmail(env, base, name), '/app'],
+    [emails.doubleLimitEmail(env, base, name, stop), '/app/billing'], [emails.paymentProblemEmail(env, base, name), '/app/billing'],
     [emails.proEndedEmail(env, base, name), '/app/billing'],
   ];
   for (const [m, path] of cases) {

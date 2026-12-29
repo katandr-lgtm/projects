@@ -14,6 +14,7 @@ const EMAIL_NAMES = {
   'links paused email': '5,000 clicks, links paused',
   ...Object.fromEntries([1, 2, 3, 4].map((n) => [`after pause ${n} email`, `After the pause ${n}`])),
   'Pro welcome email': 'Pro started',
+  'payment problem email': 'Payment problem',
   'Pro ended email': 'Pro ended',
   'password reset email': 'Password reset',
   ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`follow-up ${n} email`, `Follow-up ${n}`])),
@@ -34,7 +35,8 @@ export const EMAIL_FLOW = [
   ['4,500 clicks', 'Free plan, last warning about the pause'],
   ['5,000 clicks, links paused', 'Free plan, when the links are paused'],
   ['After the pause', 'while paused: 1, 2, 3 and 10 days later'],
-  ['Pro started', 'after the first payment'],
+  ['Pro started', 'sent until 29 December 2026, now clients on Pro get no emails'],
+  ['Payment problem', 'on Pro, when a payment fails'],
   ['Pro ended', 'when the Pro subscription ends'],
   ['Password reset', 'when they ask for it'],
 ].map(([label, when]) => ({ label, when, names: GROUPS[label] ? EMAIL_TYPES.filter((n) => n.startsWith(GROUPS[label])) : [label] }));

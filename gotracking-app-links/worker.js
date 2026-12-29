@@ -13,7 +13,7 @@
 import { PLANS, MARKETPLACES } from './config.js';
 import { esc, fmt, appLayout, plainLayout, ICONS, FAVICON_SVG } from './ui.js';
 import {
-  welcomeEmail, firstLinkReminderEmail, nearLimitEmail, overLimitEmail, doubleLimitEmail, pauseWarningEmail, linksPausedEmail, afterPauseEmail, proStartedEmail, proEndedEmail, resetEmail,
+  welcomeEmail, firstLinkReminderEmail, nearLimitEmail, overLimitEmail, doubleLimitEmail, pauseWarningEmail, linksPausedEmail, afterPauseEmail, paymentProblemEmail, proEndedEmail, resetEmail,
   FOLLOW_UPS, followUpEmail,
 } from './emails.js';
 import { EMAIL_FLOW, EMAIL_TYPES, emailLog, trackLinks, upgradeState } from './owner-stats.js';
@@ -652,7 +652,7 @@ async function sendFirstLinkReminders(env) {
   const base = (env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
   if (!base) return;
   const res = await env.DB.prepare(`SELECT a.id, a.name, a.email FROM accounts a
-    WHERE a.status = 'active' AND a.created_at < ? AND a.created_at > ?
+    WHERE a.status = 'active' AND a.plan = 'free' AND a.created_at < ? AND a.created_at > ?
       AND NOT EXISTS (SELECT 1 FROM links l WHERE l.account_id = a.id)
       AND NOT EXISTS (SELECT 1 FROM notices n WHERE n.account_id = a.id AND n.kind = 'first_link_reminder')
     LIMIT 200`).bind(now() - 20 * 3600000, now() - 3 * 86400000).all();
@@ -1638,9 +1638,9 @@ async function stripeWebhook(request, env) {
         .bind(obj.customer, obj.subscription, id).run();
       const a = await accountById(env, id);
       await logEvent(env, id, 'subscription', 'paid: Pro started');
-      if (a) {
-        await sendClientEmail(env, a, 'Pro welcome email', proStartedEmail(env, base, a.name));
-        if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `New Pro client: ${a.slug}`, `<p>${esc(a.slug)} (${esc(a.email)}) started paying.</p>`);
+      // No email to the client: on Pro they hear from us only if a payment fails.
+      if (a && env.OWNER_EMAIL) {
+        await sendEmail(env, env.OWNER_EMAIL, `New Pro client: ${a.slug}`, `<p>${esc(a.slug)} (${esc(a.email)}) started paying.</p>`);
       }
     }
   } else if (event.type && event.type.startsWith('customer.subscription.')) {
@@ -1653,6 +1653,9 @@ async function stripeWebhook(request, env) {
       await env.DB.prepare('UPDATE accounts SET plan = ?, sub_status = ?, stripe_customer_id = ?, stripe_subscription_id = ? WHERE id = ?')
         .bind(active ? 'pro' : 'free', deleted ? 'canceled' : obj.status, obj.customer, active ? obj.id : null, a.id).run();
       if ((a.sub_status || '') !== (deleted ? 'canceled' : obj.status)) await logEvent(env, a.id, 'subscription', deleted ? 'canceled' : String(obj.status || ''));
+      if (obj.status === 'past_due' && !deleted && a.sub_status !== 'past_due') {
+        await sendClientEmail(env, a, 'payment problem email', paymentProblemEmail(env, base, a.name));
+      }
       if (a.plan === 'pro' && !active) {
         await noPauseThisMonth(env, a.id); // this month's clicks were made on Pro
         await takeUpgradeDay(env, a.id); // no other email about Pro on the same day

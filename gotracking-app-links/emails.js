@@ -153,12 +153,13 @@ export function followUpEmail(env, base, name, clicks, n, stopUrl) {
   return withUnsubscribe(stopUrl, fromVictoria(env, subject, [`Hi ${esc(name)}, ${first}`, second, button(`${base}/app/billing`, 'Upgrade to Pro')]));
 }
 
-// Right after the first payment.
-export function proStartedEmail(env, base, name) {
-  return fromVictoria(env, 'You’re on Pro. Thank you!', [
-    `Hi ${esc(name)}, thank you! Your clicks are unlimited now.`,
-    button(`${base}/app`, 'Open my dashboard'),
-    'Need anything? Just reply.',
+// The only email a Pro client gets by itself: a payment for Pro failed (Stripe status past_due). Pro stays on meanwhile.
+export function paymentProblemEmail(env, base, name) {
+  return fromVictoria(env, 'A small problem with your payment', [
+    `Hi ${esc(name)}, your last payment for Pro didn’t go through. It happens, often it’s just an old card.`,
+    'Could you update it? Then everything keeps running as it is.',
+    button(`${base}/app/billing`, 'Update my card'),
+    'Need help? Just reply.',
   ]);
 }
 

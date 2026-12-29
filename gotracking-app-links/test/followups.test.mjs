@@ -41,7 +41,7 @@ async function world(t, start) {
     DB.raw.prepare('INSERT INTO clicks (link_id, account_id, ts) VALUES (1, 1, ?)').run(Date.now());
     await usageNotices(env, { id: 1, plan: 'free', slug: 'ann', name: 'Ann', email: 'ann@example.com' }, total, BASE);
   };
-  return { sent, click, DB, open: (u, o) => worker.fetch(new Request(u, o), env, ctx), cron: () => sendFollowUps(env), pauses: () => sendPauses(env), fail: (x) => { failing = x; }, wait: (hours) => t.mock.timers.tick(hours * 3600000) };
+  return { sent, click, DB, env, worker, open: (u, o) => worker.fetch(new Request(u, o), env, ctx), cron: () => sendFollowUps(env), pauses: () => sendPauses(env), fail: (x) => { failing = x; }, wait: (hours) => t.mock.timers.tick(hours * 3600000) };
 }
 
 test('active client over the limit: one email a day at most, a new text every second day', async (t) => {
@@ -165,4 +165,26 @@ test('no pause if its email failed, and none after the owner turned links back o
   w.fail(false); w.wait(24); await w.pauses(); assert.equal(await visit(w), 'paused');
   w.DB.raw.exec(`DELETE FROM notices WHERE kind = 'free_pause'; INSERT INTO notices (account_id, month, kind) VALUES (1, '2026-12', 'pause_off')`);
   w.wait(24); await daily(w); await w.click(1); assert.equal(await visit(w), 'amazon'); assert.equal(w.sent.length, 1);
+});
+
+test('on Pro: no emails, except one when a payment fails', async (t) => {
+  const { createHmac } = await import('node:crypto');
+  const w = await world(t, '2026-12-02T10:00:00Z');
+  w.env.STRIPE_WEBHOOK_SECRET = 'whsec_t';
+  const stripe = async (type, object) => {
+    const body = JSON.stringify({ type, data: { object } }); const ts = Math.floor(Date.now() / 1000);
+    const r = await w.open(`${BASE}/stripe/webhook`, { method: 'POST', body, headers: { 'Stripe-Signature': `t=${ts},v1=${createHmac('sha256', 'whsec_t').update(`${ts}.${body}`).digest('hex')}` } });
+    assert.equal(r.status, 200);
+  };
+  const sub = (status) => stripe('customer.subscription.updated', { id: 'sub_1', customer: 'cus_1', status, metadata: { account_id: '1' } });
+  await w.click(4999); assert.equal(w.sent.length, 1);
+  await stripe('checkout.session.completed', { mode: 'subscription', client_reference_id: '1', customer: 'cus_1', subscription: 'sub_1' });
+  await sub('active');
+  w.DB.raw.exec('UPDATE accounts SET created_at = ' + (Date.now() - 86400000)); // no link yet, would be due the first link reminder
+  for (let i = 0; i < 12; i++) { w.wait(24); await w.worker.scheduled({}, w.env); }
+  assert.equal(w.sent.length, 1);
+  await sub('past_due'); await sub('past_due');
+  assert.deepEqual(w.sent.slice(1).map((m) => m.subject), ['A small problem with your payment']);
+  assert.ok(w.sent[1].html.includes(`${BASE}/app/billing`) && !w.sent[1].html.includes('nsubscribe'));
+  await sub('active'); assert.equal(w.sent.length, 2);
 });
