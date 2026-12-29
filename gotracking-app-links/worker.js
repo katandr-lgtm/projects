@@ -29,7 +29,7 @@ export { PLANS, MARKETPLACES };
 
 const CONFIG = {
   warnShare: 0.8, // email a Free client at 80% of the monthly clicks
-  followUpEveryDays: 3, // days between emails to a Free client who is over the limit and still active (1 = every day)
+  followUpEveryDays: 2, // days between emails to a Free client who is over the limit and still active (1 = every day)
   sessionDays: 30,
   resetHours: 2,
   pbkdf2Iterations: 100000, // the Workers runtime maximum
@@ -45,7 +45,7 @@ const IOS_SCHEME = 'com.amazon.mobile.shopping.web://';
 const ANDROID_PACKAGE = 'com.amazon.mShop.android.shopping';
 
 const RESERVED = new Set([
-  'app', 'owner', 'login', 'logout', 'stop-reminders', 'signup', 'forgot', 'reset', 'stripe', 'api', 'static', 'assets',
+  'app', 'owner', 'login', 'logout', 'unsubscribe', 'signup', 'forgot', 'reset', 'stripe', 'api', 'static', 'assets',
   'www', 'admin', 'pricing', 'terms', 'privacy', 'help', 'support', 'billing', 'about', 'blog', 'docs',
   'favicon.ico', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'brand-referral-bonus', 'features', 'contact',
   'l', 'go', 'link', 'links', 'demo', 'urlgenius-alternative', 'amazon-deep-link-instagram', 'amazon-deep-link-tiktok',
@@ -688,17 +688,18 @@ export async function usageNotices(env, account, clicks, base) {
   }
 }
 
-// The 800, 1,000 or 2,000 clicks email, each once a month. If another email about Pro went out today, it waits for the next day.
+// The 800, 1,000 or 2,000 clicks email, each once a month, never to an unsubscribed client. If another email about Pro went out today, it waits for the next day.
 async function clickEmail(env, account, clicks, base) {
   const limit = PLANS.free.clickLimit;
   if (clicks < Math.floor(limit * CONFIG.warnShare)) return false;
   const kind = clicks >= limit * 2 ? 'double' : clicks >= limit ? 'over' : 'warn';
-  const done = await env.DB.prepare(`SELECT 1 FROM notices WHERE account_id = ? AND ((month = ? AND kind = ?) OR (month = ? AND kind = 'upgrade_day')) LIMIT 1`)
+  const done = await env.DB.prepare(`SELECT 1 FROM notices WHERE account_id = ? AND ((month = ? AND kind = ?) OR (month = ? AND kind = 'upgrade_day') OR kind = 'no_followups') LIMIT 1`)
     .bind(account.id, monthKey(), kind, dayKey()).first();
   if (done || !(await takeUpgradeDay(env, account.id)) || !(await noticeOnce(env, account.id, kind))) return false;
-  if (kind === 'warn') await sendClientEmail(env, account, 'near limit email', nearLimitEmail(env, base, account.name, clicks));
-  else if (kind === 'over') await sendClientEmail(env, account, 'over limit email', overLimitEmail(env, base, account.name));
-  else await sendClientEmail(env, account, 'double limit email', doubleLimitEmail(env, base, account.name));
+  const stop = await unsubscribeUrl(env, base, account.id);
+  if (kind === 'warn') await sendClientEmail(env, account, 'near limit email', nearLimitEmail(env, base, account.name, clicks, stop));
+  else if (kind === 'over') await sendClientEmail(env, account, 'over limit email', overLimitEmail(env, base, account.name, stop));
+  else await sendClientEmail(env, account, 'double limit email', doubleLimitEmail(env, base, account.name, stop));
   return true;
 }
 
@@ -714,39 +715,43 @@ export async function sendFollowUps(env) {
     FROM accounts a JOIN usage u ON u.account_id = a.id AND u.month = ?
     WHERE a.status = 'active' AND a.plan = 'free' AND u.clicks >= ?
       AND EXISTS (SELECT 1 FROM clicks c WHERE c.account_id = a.id AND c.ts > ?)
+      AND NOT EXISTS (SELECT 1 FROM notices n WHERE n.account_id = a.id AND n.kind = 'no_followups')
     LIMIT 500`).bind(monthKey(), PLANS.free.clickLimit, now() - 86400000).all();
   for (const a of res.results || []) {
     // The 1,000 or 2,000 clicks email comes first if it is still due.
     if (await clickEmail(env, a, a.clicks, base)) continue;
     if (a.last_day && a.last_day > dayKey(now() - CONFIG.followUpEveryDays * 86400000)) continue;
-    if (await env.DB.prepare(`SELECT 1 FROM notices WHERE account_id = ? AND kind = 'no_followups' LIMIT 1`).bind(a.id).first()) continue;
     if (!(await takeUpgradeDay(env, a.id))) continue;
     await env.DB.prepare('INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, ?, ?)')
       .bind(a.id, monthKey(), `follow_up_${a.sent + 1}`).run();
     const n = (a.sent % FOLLOW_UPS) + 1;
-    const stop = `${base}/stop-reminders?a=${a.id}&s=${await stopSignature(env, a.id)}`;
-    await sendClientEmail(env, a, `follow-up ${n} email`, followUpEmail(env, base, a.name, a.clicks, n, stop));
+    await sendClientEmail(env, a, `follow-up ${n} email`, followUpEmail(env, base, a.name, a.clicks, n, await unsubscribeUrl(env, base, a.id)));
   }
 }
 
-// The "Stop these reminders" link in the follow-ups. Opening it only shows a button, because mail scanners open links too.
-// A POST switches the follow-ups off: from that button, or from the mail app's own unsubscribe button.
-async function stopSignature(env, accountId) {
-  return hex(await hmac(env.APP_SECRET, `stop-reminders:${accountId}`)).slice(0, 32);
+// The Unsubscribe link in every email that suggests Pro. Opening it only shows a button, because mail scanners open links too.
+// A POST unsubscribes: from that button, or from the mail app's own unsubscribe button.
+// Account emails (welcome, first link, Pro started or ended, password reset) still go out.
+async function unsubscribeSignature(env, accountId) {
+  return hex(await hmac(env.APP_SECRET, `unsubscribe:${accountId}`)).slice(0, 32);
 }
 
-async function stopReminders(request, env, url) {
+async function unsubscribeUrl(env, base, accountId) {
+  return `${base}/unsubscribe?a=${accountId}&s=${await unsubscribeSignature(env, accountId)}`;
+}
+
+async function unsubscribe(request, env, url) {
   const id = Number(url.searchParams.get('a'));
   const sig = String(url.searchParams.get('s') || '');
-  if (!env.APP_SECRET || !Number.isInteger(id) || id < 1 || !safeEqual(await stopSignature(env, id), sig)) {
-    return html(messagePage(env, 'Link not found', 'This link is not complete. Reply to our email and we will stop the reminders for you.'), 404);
+  if (!env.APP_SECRET || !Number.isInteger(id) || id < 1 || !safeEqual(await unsubscribeSignature(env, id), sig)) {
+    return html(messagePage(env, 'Link not found', 'This link is not complete. Reply to our email and we will unsubscribe you.'), 404);
   }
   if (request.method !== 'POST') {
-    return html(layout(env, 'Stop reminders', `<div class="card center"><h1>Stop these reminders?</h1><p class="muted">Your links keep working either way.</p><form method="post" action="/stop-reminders?a=${id}&amp;s=${esc(sig)}"><button class="btn lg block">Stop reminders</button></form></div>`));
+    return html(layout(env, 'Unsubscribe', `<div class="card center"><h1>Unsubscribe?</h1><p class="muted">You will not get our emails about Pro any more. Your links keep working.</p><form method="post" action="/unsubscribe?a=${id}&amp;s=${esc(sig)}"><button class="btn lg block">Unsubscribe</button></form></div>`));
   }
   const r = await env.DB.prepare(`INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, 'once', 'no_followups')`).bind(id).run();
   if (r.meta && r.meta.changes) await logEvent(env, id, 'reminders_off', '', request);
-  return html(messagePage(env, 'Done', 'We will not send you these reminders again. Your links keep working.'));
+  return html(messagePage(env, 'You are unsubscribed', 'We will not send you emails about Pro any more. Your links keep working.'));
 }
 
 // ---------------------------------------------------------------------------
@@ -1977,7 +1982,7 @@ async function route(request, env, ctx) {
   if (path === '/forgot') return method === 'POST' ? handleForgot(request, env) : html(forgotPage(env, url));
   if (path === '/reset') return method === 'POST' ? handleReset(request, env) : html(resetPage(env, url));
 
-  if (path === '/stop-reminders') return stopReminders(request, env, url);
+  if (path === '/unsubscribe') return unsubscribe(request, env, url);
 
   if (path === '/owner') return html(await ownerPage(env, request, url), 200, { 'X-Robots-Tag': 'noindex' });
   if (path === '/owner/login' && method === 'POST') {

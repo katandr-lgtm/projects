@@ -17,6 +17,11 @@ function fromVictoria(env, subject, parts) {
   };
 }
 
+// Every email that suggests Pro ends with an Unsubscribe link. `unsubscribe` also goes into the List-Unsubscribe header.
+function withUnsubscribe(stopUrl, m) {
+  return { ...m, unsubscribe: stopUrl, html: `${m.html}\n<p style="font-size:13px"><a href="${esc(stopUrl)}" style="color:#777">Unsubscribe</a></p>` };
+}
+
 // Right after signup.
 export function welcomeEmail(env, base, name) {
   return fromVictoria(env, 'Welcome! Let’s make your first link', [
@@ -39,32 +44,32 @@ export function firstLinkReminderEmail(env, base, name) {
 }
 
 // Free plan, close to the monthly limit.
-export function nearLimitEmail(env, base, name, clicks) {
-  return fromVictoria(env, `Your links got ${fmt(clicks)} clicks, nice!`, [
+export function nearLimitEmail(env, base, name, clicks, stopUrl) {
+  return withUnsubscribe(stopUrl, fromVictoria(env, `Your links got ${fmt(clicks)} clicks, nice!`, [
     `Hi ${esc(name)}, your links got ${fmt(clicks)} clicks this month. I hope they already bring you more sales than before!`,
     `The Free plan covers ${LIMIT} clicks a month. Pro is only ${PRICE} a month, and clicks are unlimited.`,
     button(`${base}/app/billing`, 'Upgrade to Pro'),
-  ]);
+  ]));
 }
 
 // Free plan, at the monthly limit. Links are never switched off.
-export function overLimitEmail(env, base, name) {
-  return fromVictoria(env, `Your links passed ${LIMIT} clicks`, [
+export function overLimitEmail(env, base, name, stopUrl) {
+  return withUnsubscribe(stopUrl, fromVictoria(env, `Your links passed ${LIMIT} clicks`, [
     `Hi ${esc(name)}, your links passed ${LIMIT} clicks this month. That’s the Free limit.`,
     `We want you to succeed, so we’re not switching your links off. But please upgrade to Pro. It’s only ${PRICE} a month, and clicks are unlimited.`,
     button(`${base}/app/billing`, 'Upgrade to Pro'),
     'Questions? Just reply.',
-  ]);
+  ]));
 }
 
 // Free plan, at twice the monthly limit.
-export function doubleLimitEmail(env, base, name) {
-  return fromVictoria(env, 'You’re at double the Free limit', [
+export function doubleLimitEmail(env, base, name, stopUrl) {
+  return withUnsubscribe(stopUrl, fromVictoria(env, 'You’re at double the Free limit', [
     `Hi ${esc(name)}, your links passed ${fmt(PLANS.free.clickLimit * 2)} clicks this month. That’s already twice the Free limit.`,
     `Your links still work. Please upgrade to Pro, it’s only ${PRICE} a month for unlimited clicks.`,
     button(`${base}/app/billing`, 'Upgrade to Pro'),
     'Something stopping you? Just reply and tell me.',
-  ]);
+  ]));
 }
 
 // Follow-ups to a Free client who is over the limit and keeps using the service. A different text each time, in this order.
@@ -95,9 +100,7 @@ export const FOLLOW_UPS = FOLLOW_UP_TEXTS.length;
 
 export function followUpEmail(env, base, name, clicks, n, stopUrl) {
   const [subject, first, second] = FOLLOW_UP_TEXTS[n - 1](fmt(clicks));
-  const m = fromVictoria(env, subject, [`Hi ${esc(name)}, ${first}`, second, button(`${base}/app/billing`, 'Upgrade to Pro')]);
-  m.html += `\n<p style="font-size:13px;color:#777"><a href="${esc(stopUrl)}" style="color:#777">Stop these reminders</a></p>`;
-  return { ...m, unsubscribe: stopUrl };
+  return withUnsubscribe(stopUrl, fromVictoria(env, subject, [`Hi ${esc(name)}, ${first}`, second, button(`${base}/app/billing`, 'Upgrade to Pro')]));
 }
 
 // Right after the first payment.
