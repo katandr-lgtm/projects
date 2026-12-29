@@ -67,6 +67,39 @@ export function doubleLimitEmail(env, base, name) {
   ]);
 }
 
+// Follow-ups to a Free client who is over the limit and keeps using the service. A different text each time, in this order.
+const FOLLOW_UP_TEXTS = [
+  (c) => [`${c} clicks and still going`,
+    `your links are at ${c} clicks this month. Love to see it!`,
+    `You’re over the Free limit, but your links still work. With Pro you don’t have to think about limits at all. It’s ${PRICE} a month.`],
+  () => ['Does one extra sale cover it?',
+    `Pro is ${PRICE} a month. If your links bring you even one or two extra sales, it may already pay for itself.`,
+    'What do you think, shall we switch you to Pro?'],
+  () => ['Are you getting your Amazon bonus?',
+    'if your brand is in Amazon’s Brand Referral Bonus, Amazon gives you back about 10% on average from sales your Attribution links bring.',
+    `That can easily be more than the ${PRICE} a month for Pro.`],
+  (c) => ['Quick question',
+    `you got ${c} clicks this month and you’re still on Free. What’s stopping you from going Pro?`,
+    'Price? Something missing? Just reply, I’d really like to know.'],
+  () => ['Planning more traffic?',
+    'ads, TikTok, creators: send as much as you want. On Pro your clicks are unlimited.',
+    `It’s one less thing to worry about, for ${PRICE} a month.`],
+  () => ['It takes one minute',
+    'going Pro is quick. Click the button, pay by card, done.',
+    'Your links stay exactly the same, and you can cancel any time.'],
+  (c) => ['Can you help us a little?',
+    `your links got ${c} clicks this month, and we keep them running because we want you to win.`,
+    `If this helps your business, please go Pro. ${PRICE} a month helps us keep it fast and reliable for you.`],
+];
+export const FOLLOW_UPS = FOLLOW_UP_TEXTS.length;
+
+export function followUpEmail(env, base, name, clicks, n, stopUrl) {
+  const [subject, first, second] = FOLLOW_UP_TEXTS[n - 1](fmt(clicks));
+  const m = fromVictoria(env, subject, [`Hi ${esc(name)}, ${first}`, second, button(`${base}/app/billing`, 'Upgrade to Pro')]);
+  m.html += `\n<p style="font-size:13px;color:#777"><a href="${esc(stopUrl)}" style="color:#777">Stop these reminders</a></p>`;
+  return { ...m, unsubscribe: stopUrl };
+}
+
 // Right after the first payment.
 export function proStartedEmail(env, base, name) {
   return fromVictoria(env, 'You’re on Pro. Thank you!', [
