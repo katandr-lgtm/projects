@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAmazonUrl, toCartUrl, buildAppLinks, detectClient, validSlug, slugify, openPage, verifyStripeSignature, marketplaceOf } from '../worker.js';
+import { parseAmazonUrl, toCartUrl, buildAppLinks, detectClient, validSlug, slugify, openPage, verifyStripeSignature, marketplaceOf, checkout } from '../worker.js';
 
 const ATTR = 'maas=maas_adg_api_123_static_9_99&ref_=aa_maas&tag=maas&aa_campaignid=c1&aa_adgroupid=g1&aa_creativeid=cr1';
 
@@ -93,4 +93,47 @@ test('Stripe signature check', async () => {
   assert.equal(await verifyStripeSignature(body, `t=${t},v1=${sig}`, secret), true);
   assert.equal(await verifyStripeSignature(body, `t=${t},v1=${'0'.repeat(64)}`, secret), false);
   assert.equal(await verifyStripeSignature(body, `t=${t - 10000},v1=${sig}`, secret), false);
+});
+
+test('a new Pro customer gets the invoice template, and payment works without it', async () => {
+  const DB = { prepare: () => ({ bind: () => ({ run: async () => ({}), first: async () => null }) }) };
+  const env = { DB, STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_PRICE_PRO: 'price_1', PUBLIC_ORIGIN: 'https://go.test', STRIPE_INVOICE_TEMPLATE: 'inrtem_1' };
+  const request = new Request('https://go.test/app/billing/checkout', { method: 'POST' });
+  const account = { id: 7, email: 'a@b.test', plan: 'free' };
+  const realFetch = globalThis.fetch;
+  const run = async (envPatch, accountPatch, customersOk = true) => {
+    const calls = [];
+    globalThis.fetch = async (url, o) => {
+      const path = String(url).split('/v1/')[1];
+      calls.push({ path, key: o.headers['Idempotency-Key'], p: Object.fromEntries(o.body) });
+      if (path === 'customers') return Response.json(customersOk ? { id: 'cus_new' } : { error: { message: 'no such template' } }, { status: customersOk ? 200 : 400 });
+      return Response.json({ url: 'https://checkout.test/pay' });
+    };
+    const res = await checkout(request, { ...env, ...envPatch }, { ...account, ...accountPatch });
+    assert.equal(res.headers.get('Location'), 'https://checkout.test/pay');
+    return calls;
+  };
+  try {
+    let [c, s] = await run({}, {});
+    assert.equal(c.p['invoice_settings[rendering_options][template]'], 'inrtem_1');
+    assert.equal(c.p.email, 'a@b.test');
+    assert.equal(c.key, 'customer-7-inrtem_1');
+    assert.equal(s.p.customer, 'cus_new');
+    assert.equal(s.p['customer_update[address]'], 'auto');
+    assert.equal(s.p.customer_email, undefined);
+
+    for (const calls of [await run({ STRIPE_INVOICE_TEMPLATE: undefined }, {}), await run({}, {}, false)]) {
+      s = calls.at(-1);
+      assert.equal(s.p.customer, undefined);
+      assert.equal(s.p.customer_email, 'a@b.test');
+      assert.equal(s.p['customer_update[address]'], undefined);
+    }
+
+    const old = await run({}, { stripe_customer_id: 'cus_old' });
+    assert.equal(old.length, 1);
+    assert.equal(old[0].p.customer, 'cus_old');
+    assert.equal(old[0].p['customer_update[name]'], undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

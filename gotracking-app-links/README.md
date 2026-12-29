@@ -54,6 +54,7 @@
 | STRIPE_SECRET_KEY | Secret | `sk_test_...`, потом `sk_live_...` |
 | STRIPE_WEBHOOK_SECRET | Secret | `whsec_...` |
 | STRIPE_PRICE_PRO | Text | `price_...` от продукта Pro за $10 в месяц |
+| STRIPE_INVOICE_TEMPLATE | Text | `inrtem_...`, шаблон счёта для новых покупателей, можно не задавать |
 | RESEND_API_KEY | Secret | `re_...` |
 | EMAIL_FROM | Text | `GoTracking <billing@gotracking.cc>` |
 | SUPPORT_EMAIL | Text | Адрес поддержки, показывается на сайте и в кабинете |
