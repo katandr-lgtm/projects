@@ -106,17 +106,17 @@ test('all emails use the EMAIL_FROM address, with an optional personal name', ()
 });
 
 test('every client email: sender, button target, escaped name, no long dash', () => {
-  const env = { BRAND_NAME: 'GoTracking' }; const base = 'https://go.gotracking.cc'; const name = '<b>X</b>';
+  const env = { BRAND_NAME: 'GoTracking' }; const base = 'https://go.gotracking.cc'; const name = '<b>X</b>'; const stop = `${base}/unsubscribe`;
   const cases = [
     [emails.welcomeEmail(env, base, name), '/app/links'], [emails.firstLinkReminderEmail(env, base, name), '/app/links'],
-    [emails.nearLimitEmail(env, base, name, 800), '/app/billing'], [emails.overLimitEmail(env, base, name), '/app/billing'],
-    [emails.doubleLimitEmail(env, base, name), '/app/billing'], [emails.proStartedEmail(env, base, name), '/app'],
+    [emails.nearLimitEmail(env, base, name, 800, stop), '/app/billing'], [emails.overLimitEmail(env, base, name, stop), '/app/billing'],
+    [emails.doubleLimitEmail(env, base, name, stop), '/app/billing'], [emails.proStartedEmail(env, base, name), '/app'],
     [emails.proEndedEmail(env, base, name), '/app/billing'],
   ];
   for (const [m, path] of cases) {
     assert.equal(m.from, 'Victoria from GoTracking');
-    assert.deepEqual([...m.html.matchAll(/href="([^"]+)"/g)].map((x) => x[1]), [base + path], m.subject);
-    assert.ok(m.html.includes('Hi &lt;b&gt;X&lt;/b&gt;,') && m.html.endsWith('<p>Victoria</p>'), m.subject);
+    assert.deepEqual([...m.html.matchAll(/href="([^"]+)"/g)].map((x) => x[1]), m.unsubscribe ? [base + path, stop] : [base + path], m.subject);
+    assert.ok(m.html.includes('Hi &lt;b&gt;X&lt;/b&gt;,') && m.html.includes('<p>Victoria</p>'), m.subject);
     assert.ok(!/\u2014|undefined|null/.test(m.subject + m.html), m.subject);
   }
   assert.ok(emails.resetEmail(env, `${base}/reset?token=abc`, 'Ann', 2).html.includes(`href="${base}/reset?token=abc"`));
@@ -182,9 +182,9 @@ test('every email type is a step of the flow, once', () => {
 
 test('email tracking touches only our workspace links', () => {
   const base = 'https://go.gotracking.cc';
-  const out = trackLinks(`<a href="${base}/app/billing">a</a><a href="${base}/app">b</a><a href="${base}/reset?token=x">c</a><a href="${base}/stop-reminders?a=1">d</a><a href="https://youtu.be/abc">e</a>`, base, 'TOK');
+  const out = trackLinks(`<a href="${base}/app/billing">a</a><a href="${base}/app">b</a><a href="${base}/reset?token=x">c</a><a href="${base}/unsubscribe?a=1">d</a><a href="https://youtu.be/abc">e</a>`, base, 'TOK');
   assert.deepEqual([...out.matchAll(/href="([^"]+)"/g)].map((m) => m[1]),
-    [`${base}/app/billing?e=TOK`, `${base}/app?e=TOK`, `${base}/reset?token=x`, `${base}/stop-reminders?a=1`, 'https://youtu.be/abc']);
+    [`${base}/app/billing?e=TOK`, `${base}/app?e=TOK`, `${base}/reset?token=x`, `${base}/unsubscribe?a=1`, 'https://youtu.be/abc']);
   assert.ok(out.includes(`src="${base}/e/TOK.gif"`));
 });
 
