@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAmazonUrl, toCartUrl, buildAppLinks, detectClient, validSlug, slugify, openPage, verifyStripeSignature, marketplaceOf } from '../worker.js';
-import { afterLogin, senderFor, usageNotices } from '../worker.js';
+import { afterLogin, senderFor, usageNotices, verifyResendSignature } from '../worker.js';
 import * as emails from '../emails.js';
-import { emailLog, upgradeState } from '../owner-stats.js';
+import { EMAIL_FLOW, EMAIL_TYPES, emailLog, trackLinks, upgradeState } from '../owner-stats.js';
 
 const ATTR = 'maas=maas_adg_api_123_static_9_99&ref_=aa_maas&tag=maas&aa_campaignid=c1&aa_adgroupid=g1&aa_creativeid=cr1';
 
@@ -180,4 +180,38 @@ test('upgrade state: looking is not trying', () => {
   assert.deepEqual(s({ plan: 'pro' }), ['Pro given by you', false, false, false]);
   assert.deepEqual(s({ checkouts: 1, paid_events: 1 }), ['Was on Pro, stopped', true, true, true]);
   assert.deepEqual(s({ plan: 'pro', paying: true, paid_events: 1 }), ['Paying', true, true, true]);
+});
+
+test('a stored email replaces its activity entry and its notice', () => {
+  const t = Date.UTC(2026, 11, 29);
+  const row = { account_id: 1, ts: t, name: 'over limit email', ok: 1, opened_at: t + 5, clicked_at: null };
+  const log = emailLog([{ account_id: 1, ts: t + 40, type: 'email', detail: 'over limit email sent' }], [{ account_id: 1, month: '2026-12', kind: 'over' }], [row]);
+  assert.equal(log.length, 1);
+  assert.deepEqual([log[0].name, log[0].ok, log[0].tracked, log[0].opened_at], ['1,000 clicks', true, true, t + 5]);
+  const old = emailLog([{ account_id: 1, ts: t - 86400000, type: 'email', detail: 'over limit email sent' }], [], [row]);
+  assert.deepEqual(old.map((m) => m.tracked), [true, false]);
+});
+
+test('every email type is a step of the flow, once', () => {
+  assert.deepEqual(EMAIL_FLOW.flatMap((s) => s.names).sort(), [...EMAIL_TYPES].sort());
+});
+
+test('email tracking touches only our workspace links', () => {
+  const base = 'https://go.gotracking.cc';
+  const out = trackLinks(`<a href="${base}/app/billing">a</a><a href="${base}/app">b</a><a href="${base}/reset?token=x">c</a><a href="${base}/stop-reminders?a=1">d</a><a href="https://youtu.be/abc">e</a>`, base, 'TOK');
+  assert.deepEqual([...out.matchAll(/href="([^"]+)"/g)].map((m) => m[1]),
+    [`${base}/app/billing?e=TOK`, `${base}/app?e=TOK`, `${base}/reset?token=x`, `${base}/stop-reminders?a=1`, 'https://youtu.be/abc']);
+  assert.ok(out.includes(`src="${base}/e/TOK.gif"`));
+});
+
+test('Resend webhook signature check', async () => {
+  const { createHmac, randomBytes } = await import('node:crypto');
+  const key = randomBytes(24); const secret = 'whsec_' + key.toString('base64');
+  const body = '{"type":"email.delivered"}'; const t = Math.floor(Date.now() / 1000);
+  const sign = (ts) => createHmac('sha256', key).update(`msg_1.${ts}.${body}`).digest('base64');
+  const h = (ts, sig) => new Headers({ 'svix-id': 'msg_1', 'svix-timestamp': String(ts), 'svix-signature': sig });
+  assert.equal(await verifyResendSignature(body, h(t, `v1,AAAA v1,${sign(t)}`), secret), true);
+  assert.equal(await verifyResendSignature(body + ' ', h(t, `v1,${sign(t)}`), secret), false);
+  assert.equal(await verifyResendSignature(body, h(t - 9999, `v1,${sign(t - 9999)}`), secret), false);
+  assert.equal(await verifyResendSignature(body, h(t, `v1,${sign(t)}`), undefined), false);
 });

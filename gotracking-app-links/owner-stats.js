@@ -11,8 +11,31 @@ const EMAIL_NAMES = {
   'Pro welcome email': 'Pro started',
   'Pro ended email': 'Pro ended',
   'password reset email': 'Password reset',
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((n) => [`follow-up ${n} email`, `Follow-up ${n}`])),
 };
 export const EMAIL_TYPES = Object.values(EMAIL_NAMES);
+
+// The steps of the email flow in the order a customer meets them, for the customer page.
+export const EMAIL_FLOW = [
+  ['Welcome', 'right after signup'],
+  ['First link reminder', '1 to 2 days after signup, if there is no link yet'],
+  ['800 clicks', 'Free plan, 800 clicks in a month'],
+  ['1,000 clicks', 'Free plan, 1,000 clicks in a month'],
+  ['Follow-ups', 'Free plan, over 1,000 clicks and still getting clicks'],
+  ['2,000 clicks', 'Free plan, 2,000 clicks in a month'],
+  ['Pro started', 'after the first payment'],
+  ['Pro ended', 'when the Pro subscription ends'],
+  ['Password reset', 'when they ask for it'],
+].map(([label, when]) => ({ label, when, names: label === 'Follow-ups' ? EMAIL_TYPES.filter((n) => n.startsWith('Follow-up')) : [label] }));
+
+// Adds ?e=token to our own workspace links in an email, and the invisible picture that tells us it was opened.
+// Other links (password reset, video, turning reminders off) stay as they are.
+export function trackLinks(html, base, token) {
+  if (!base) return html;
+  const out = html.replace(/href="([^"]+)"/g, (all, href) =>
+    (href === `${base}/app` || href.startsWith(`${base}/app/`)) && !/[?#]/.test(href) ? `href="${href}?e=${token}"` : all);
+  return `${out}<img src="${base}/e/${token}.gif" width="1" height="1" alt="" style="display:block">`;
+}
 
 // Notices are written just before an email goes out. The limit emails were not in the events table at first,
 // so for those the notice is the only trace: it gives the month, not the time or the result.
@@ -29,22 +52,33 @@ function fromEvent(e) {
   return null;
 }
 
-// Every email to customers, newest first: { account_id, name, ts, month, ok }.
-// ok is null and/or ts is 0 where that was not recorded.
-export function emailLog(events, notices) {
+// Every email to customers, newest first: { account_id, name, ts, month, ok, tracked, delivered_at, opened_at, ... }.
+// ok is null and/or ts is 0 where that was not recorded. rows are from the emails table; events and notices fill in
+// the emails sent before that table existed, which have tracked: false.
+export function emailLog(events, notices, rows = []) {
   const out = [];
   const seen = new Set();
+  const stored = new Map();
+  for (const x of rows) {
+    const name = EMAIL_NAMES[x.name] || x.name;
+    const month = monthOf(x.ts);
+    out.push({ ...x, name, ts: Number(x.ts), month, ok: Boolean(x.ok), tracked: true });
+    const key = `${x.account_id}|${name}`;
+    stored.set(key, [...(stored.get(key) || []), Number(x.ts)]);
+    seen.add(`${key}|${month}`).add(`${key}|once`);
+  }
   for (const e of events) {
     const m = fromEvent(e);
-    if (!m) continue;
+    // The same email is also in the activity, written a moment later.
+    if (!m || (stored.get(`${e.account_id}|${m.name}`) || []).some((ts) => Math.abs(ts - e.ts) < 120000)) continue;
     const month = monthOf(e.ts);
-    out.push({ account_id: e.account_id, name: m.name, ts: Number(e.ts), month, ok: m.ok });
+    out.push({ account_id: e.account_id, name: m.name, ts: Number(e.ts), month, ok: m.ok, tracked: false });
     seen.add(`${e.account_id}|${m.name}|${month}`).add(`${e.account_id}|${m.name}|once`);
   }
   for (const n of notices) {
     const name = NOTICE_NAMES[n.kind];
     if (!name || seen.has(`${n.account_id}|${name}|${n.month}`)) continue;
-    out.push({ account_id: n.account_id, name, ts: 0, month: n.month === 'once' ? '' : n.month, ok: null });
+    out.push({ account_id: n.account_id, name, ts: 0, month: n.month === 'once' ? '' : n.month, ok: null, tracked: false });
   }
   const key = (x) => (x.ts ? new Date(x.ts).toISOString() : x.month);
   return out.sort((a, b) => (key(a) < key(b) ? 1 : key(a) > key(b) ? -1 : 0));

@@ -15,7 +15,7 @@ import { esc, fmt, appLayout, plainLayout, ICONS, FAVICON_SVG } from './ui.js';
 import {
   welcomeEmail, firstLinkReminderEmail, nearLimitEmail, overLimitEmail, doubleLimitEmail, proStartedEmail, proEndedEmail, resetEmail,
 } from './emails.js';
-import { EMAIL_TYPES, emailLog, upgradeState } from './owner-stats.js';
+import { EMAIL_FLOW, EMAIL_TYPES, emailLog, trackLinks, upgradeState } from './owner-stats.js';
 import qrcode from 'qrcode-generator';
 import { homePage, pricingPage, guidePage, termsPage, privacyPage, sitemapXml } from './site.js';
 import { urlgeniusPage, instagramPage, tiktokPage } from './seo.js';
@@ -342,6 +342,26 @@ const EVENTS_SCHEMA = [
   `CREATE INDEX IF NOT EXISTS events_account_ts ON events(account_id, ts)`,
 ];
 
+// One row per email to a customer, with what happened to it. token is in the open picture and the button links.
+const EMAILS_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS emails (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    resend_id TEXT,
+    delivered_at INTEGER,
+    opened_at INTEGER,
+    clicked_at INTEGER,
+    bounced_at INTEGER,
+    spam_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS emails_account_ts ON emails(account_id, ts)`,
+  `CREATE INDEX IF NOT EXISTS emails_resend ON emails(resend_id)`,
+];
+
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -404,6 +424,7 @@ const SCHEMA = [
     expires INTEGER NOT NULL
   )`,
   ...EVENTS_SCHEMA,
+  ...EMAILS_SCHEMA,
 ];
 
 let schemaReady = false;
@@ -440,6 +461,7 @@ const EVENT_NAMES = {
   profile_updated: 'Changed profile',
   password_changed: 'Changed password',
   email: 'Email to customer',
+  reminders_off: 'Turned off upgrade reminders',
 };
 
 function eventContext(request) {
@@ -519,29 +541,100 @@ export function senderFor(env, name) {
   return `${name} <${m ? m[1] : env.EMAIL_FROM.trim()}>`;
 }
 
-async function sendEmail(env, to, subject, bodyHtml, fromName) {
+// Returns { ok, id }. id is Resend's id of the email.
+async function deliver(env, to, m) {
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !to) {
-    console.log('email skipped (Resend not configured):', subject, '->', to);
-    return false;
+    console.log('email skipped (Resend not configured):', m.subject, '->', to);
+    return { ok: false, id: null };
   }
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: senderFor(env, fromName),
-      to: [to],
-      subject,
-      html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;max-width:560px">${bodyHtml}<p style="color:#777;font-size:13px;margin-top:24px">${esc(brand(env))}</p></div>`,
-    }),
-  });
-  if (!res.ok) console.log('Resend error', res.status, await res.text());
-  return res.ok;
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: senderFor(env, m.from),
+        to: [to],
+        subject: m.subject,
+        html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;max-width:560px">${m.html}<p style="color:#777;font-size:13px;margin-top:24px">${esc(brand(env))}</p></div>`,
+        ...(m.unsubscribe ? { headers: { 'List-Unsubscribe': `<${m.unsubscribe}>` } } : {}),
+      }),
+    });
+    if (!res.ok) {
+      console.log('Resend error', res.status, await res.text());
+      return { ok: false, id: null };
+    }
+    const data = await res.json().catch(() => ({}));
+    return { ok: true, id: data.id || null };
+  } catch (e) {
+    console.log('Resend not reachable', e && e.message);
+    return { ok: false, id: null };
+  }
 }
 
-// Send one of the client emails from emails.js and note the result in the client's activity.
+async function sendEmail(env, to, subject, html, from) {
+  return (await deliver(env, to, { subject, html, from })).ok;
+}
+
+// Sends one email to a customer and stores it, so that the owner page can show if it was delivered, opened and clicked.
+async function sendTracked(env, account, what, m) {
+  const token = randomString(24);
+  const base = (env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
+  const { ok, id } = await deliver(env, account.email, { ...m, html: trackLinks(m.html, base, token) });
+  try {
+    await env.DB.prepare('INSERT INTO emails (account_id, ts, name, ok, token, resend_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(account.id, now(), what, ok ? 1 : 0, token, id).run();
+  } catch (e) {
+    console.log('email not stored', e && e.message);
+  }
+  return ok;
+}
+
+// The same, and also noted in the customer's activity.
 async function sendClientEmail(env, account, what, m) {
-  const ok = await sendEmail(env, account.email, m.subject, m.html, m.from);
+  const ok = await sendTracked(env, account, what, m);
   await logEvent(env, account.id, 'email', `${what} ${ok ? 'sent' : 'NOT sent'}`);
+}
+
+async function markEmail(env, token, clicked) {
+  try {
+    const t = now();
+    // A click also counts as an open: many mail apps block pictures.
+    await env.DB.prepare(`UPDATE emails SET opened_at = COALESCE(opened_at, ?1)${clicked ? ', clicked_at = COALESCE(clicked_at, ?1)' : ''} WHERE token = ?2`)
+      .bind(t, String(token)).run();
+  } catch (e) {
+    console.log('email mark failed', e && e.message);
+  }
+}
+
+const PIXEL = Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'), (c) => c.charCodeAt(0));
+
+// Resend signs its webhooks the Svix way: HMAC-SHA256 over "id.timestamp.body".
+export async function verifyResendSignature(payload, headers, secret, toleranceSec = 300) {
+  const id = headers.get('svix-id');
+  const ts = headers.get('svix-timestamp');
+  if (!id || !ts || !secret) return false;
+  if (!(Math.abs(Math.floor(now() / 1000) - Number(ts)) <= toleranceSec)) return false;
+  const key = await crypto.subtle.importKey('raw', unb64(secret.replace(/^whsec_/, '')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const good = b64(await crypto.subtle.sign('HMAC', key, enc.encode(`${id}.${ts}.${payload}`)));
+  // b64() is URL-safe without padding, so bring the header to the same form.
+  return (headers.get('svix-signature') || '').split(' ').some((x) => x.startsWith('v1,')
+    && safeEqual(x.slice(3).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''), good));
+}
+
+const RESEND_COLUMNS = { 'email.delivered': 'delivered_at', 'email.bounced': 'bounced_at', 'email.complained': 'spam_at' };
+
+async function resendWebhook(request, env) {
+  const payload = await request.text();
+  if (!(await verifyResendSignature(payload, request.headers, env.RESEND_WEBHOOK_SECRET))) return new Response('bad signature', { status: 400 });
+  const event = JSON.parse(payload);
+  const column = RESEND_COLUMNS[event.type];
+  const id = event.data && event.data.email_id;
+  if (!column || !id) return new Response('ok');
+  const at = Date.parse(event.created_at) || now();
+  const r = await env.DB.prepare(`UPDATE emails SET ${column} = COALESCE(${column}, ?) WHERE resend_id = ?`).bind(at, id).run();
+  // The report can arrive before the email is stored: ask Resend to try again. Later on an unknown id is an email to the owner.
+  if (!(r.meta && r.meta.changes) && now() - at < 60000) return new Response('try again', { status: 404 });
+  return new Response('ok');
 }
 
 // Once, about a day after signup (daily cron, signups from the last 3 days), to customers who still have no link.
@@ -783,7 +876,7 @@ async function handleSignup(request, env, url) {
 
   const base = origin(env, request);
   const welcome = welcomeEmail(env, base, name);
-  const welcomed = await sendEmail(env, email, welcome.subject, welcome.html, welcome.from);
+  const welcomed = await sendTracked(env, r, 'welcome email', welcome);
   if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `New signup: ${slug}`, `<p>${esc(name)} (${esc(email)}) signed up.</p>`);
   await logEvent(env, r.id, 'signup', [f.plan === 'pro' ? 'chose Pro on the signup page' : '', welcomed ? 'welcome email sent' : 'welcome email NOT sent'].filter(Boolean).join(', '), request);
 
@@ -815,7 +908,7 @@ async function handleForgot(request, env) {
       .bind(await sha256Hex(token), account.id, now() + CONFIG.resetHours * 3600000).run();
     const link = `${origin(env, request)}/reset?token=${token}`;
     const m = resetEmail(env, link, account.name, CONFIG.resetHours);
-    const ok = await sendEmail(env, account.email, m.subject, m.html, m.from);
+    const ok = await sendTracked(env, account, 'password reset email', m);
     await logEvent(env, account.id, 'forgot', `password reset email ${ok ? 'sent' : 'NOT sent'}`, request);
   }
   return back('/forgot', { ok: 'If this email has an account, a reset link is on its way.' });
@@ -899,6 +992,26 @@ function usageBlock(account, clicks) {
 <span class="small ${over ? 'warn' : 'muted'}">${over ? 'You passed the Free limit. Your links keep working. <a href="/app/billing">Upgrade to Pro</a>' : 'Free plan. Resets on the 1st of each month.'}</span></div>`;
 }
 
+// Clicks per day with the number over every bar, for the customer page of the owner.
+function numberedDayChart(chart, allClicks) {
+  const { days, total } = chart;
+  const max = Math.max(1, ...days.map((x) => x.n));
+  const best = days.reduce((a, x) => (x.n > a.n ? x : a), days[0]);
+  const day = (x) => new Date(x.d * 86400000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const cell = 'flex:1;min-width:0;text-align:center;font-size:11px;white-space:nowrap';
+  return `<div class="card"><h2>Clicks per day, last 30 days</h2>
+<div class="row" style="gap:28px;flex-wrap:wrap;margin-bottom:16px">${[
+    [fmt(total), 'clicks in the last 30 days'],
+    [fmt(Math.round(total / days.length)), 'a day on average'],
+    [fmt(best.n), best.n ? `on the best day, ${day(best)}` : 'on the best day'],
+    [fmt(allClicks), 'clicks in total, all time'],
+  ].map(([n, t]) => `<div style="flex:0 0 auto"><b style="font-size:22px">${n}</b> <span class="small muted">${t}</span></div>`).join('')}</div>
+<div class="scroll"><div style="min-width:960px">
+<div style="display:flex;align-items:flex-end;gap:4px;height:180px;border-bottom:1px solid var(--line)">${days.map((x) => `<div title="${day(x)}: ${fmt(x.n)} clicks" style="${cell};height:100%;display:flex;flex-direction:column;justify-content:flex-end"><span class="${x.n ? '' : 'muted'}">${fmt(x.n)}</span><i style="display:block;margin-top:3px;height:${Math.round((x.n / max) * 155)}px;background:var(--brand);border-radius:4px 4px 0 0"></i></div>`).join('')}</div>
+<div style="display:flex;gap:4px;margin-top:6px">${days.map((x) => `<span class="muted" style="${cell};white-space:normal;line-height:1.3">${day(x).replace(' ', '<br>')}</span>`).join('')}</div>
+</div></div><p class="small muted" style="margin:8px 0 0">Days are in UTC. Today is still counting. Bots are not counted.</p></div>`;
+}
+
 function dayChart(rows) {
   const dayMap = new Map((rows || []).map((r) => [r.d, r.n]));
   const today = Math.floor(now() / 86400000);
@@ -908,7 +1021,7 @@ function dayChart(rows) {
   const total = days.reduce((s, x) => s + x.n, 0);
   const svg = `<div class="chart">${days.map((x) => `<div title="${fmtDate(x.d * 86400000)}: ${x.n} clicks" style="height:${Math.round((x.n / max) * 100)}%"></div>`).join('')}</div>
 <div class="row small muted" style="justify-content:space-between;margin-top:6px"><span style="flex:0 0 auto">${fmtDate((today - 29) * 86400000)}</span><span style="flex:0 0 auto">today</span></div>`;
-  return { svg, total };
+  return { svg, total, days };
 }
 
 const APP_NAMES = { instagram: 'Instagram', threads: 'Threads', facebook: 'Facebook', messenger: 'Messenger', tiktok: 'TikTok', snapchat: 'Snapchat', pinterest: 'Pinterest', linkedin: 'LinkedIn', x: 'X', telegram: 'Telegram', whatsapp: 'WhatsApp', google: 'Google app', youtube: 'YouTube', chrome: 'Chrome', edge: 'Edge', firefox: 'Firefox', safari: 'Safari', browser: 'Other browser' };
@@ -1234,6 +1347,7 @@ async function deleteAccount(request, env, account) {
     env.DB.prepare('DELETE FROM notices WHERE account_id = ?').bind(id),
     env.DB.prepare('DELETE FROM resets WHERE account_id = ?').bind(id),
     env.DB.prepare('DELETE FROM events WHERE account_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM emails WHERE account_id = ?').bind(id),
     env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(id),
   ]);
   if (env.OWNER_EMAIL) await sendEmail(env, env.OWNER_EMAIL, `Account deleted: ${account.slug}`, `<p>${esc(account.slug)} (${esc(account.email)}) deleted their account.</p>`);
@@ -1421,6 +1535,25 @@ const EMAIL_EVENTS_SQL = `SELECT account_id, ts, type, detail FROM events WHERE 
 const isPayingAccount = (a) => Boolean(a.plan === 'pro' && a.stripe_subscription_id && ACTIVE_STATUSES.has(a.sub_status || ''));
 
 const emailResult = (m) => (m.ok === null ? '<span class="muted">result not recorded</span>' : m.ok ? '<span class="ok">Sent</span>' : '<span class="bad">Failed</span>');
+const EMAILS_SQL = 'SELECT account_id, ts, name, ok, delivered_at, opened_at, clicked_at, bounced_at, spam_at FROM emails';
+const NOT_TRACKED = '<span class="muted">not tracked then</span>';
+const yesAt = (ts) => `<span class="ok">Yes</span> <span class="muted">${fmtTime(ts)}</span>`;
+const notYet = '<span class="muted">not yet</span>';
+
+// The cells Sent, Delivered, Opened and Clicked. Emails from before tracking never look like "not opened".
+function emailCells(env, m) {
+  const td = (x) => `<td class="small">${x}</td>`;
+  const sent = td(`${emailResult(m)}<div class="muted">${emailWhen(m)}</div>`);
+  if (m.ok === false) return sent + td('') + td('') + td('');
+  if (!m.tracked) return sent + td(NOT_TRACKED).repeat(3);
+  const delivered = m.bounced_at ? `<span class="bad">Bounced</span> <span class="muted">${fmtTime(m.bounced_at)}</span>`
+    : m.delivered_at ? yesAt(m.delivered_at)
+    : m.opened_at ? '<span class="ok">Yes</span>'
+    : env.RESEND_WEBHOOK_SECRET ? '<span class="muted">no report yet</span>' : '<span class="muted">not connected</span>';
+  return sent + td(delivered + (m.spam_at ? '<div class="bad">Marked as spam</div>' : ''))
+    + td(m.opened_at ? yesAt(m.opened_at) : notYet) + td(m.clicked_at ? yesAt(m.clicked_at) : notYet);
+}
+
 const emailWhen = (m) => (m.ts ? fmtTime(m.ts) : `<span class="muted">${m.month ? `${esc(m.month)}, day not recorded` : 'not recorded'}</span>`);
 
 // "Pressed Upgrade 2x, last 3 h ago" and similar, under the upgrade label.
@@ -1455,7 +1588,7 @@ async function ownerPage(env, request, url) {
   const month = monthKey();
   const since30 = now() - 30 * 86400000;
   const since7 = now() - 7 * 86400000;
-  const [res, totalsRes, daily, destRes, emailRes, noticeRes] = await Promise.all([
+  const [res, totalsRes, daily, destRes, emailRes, noticeRes, sentRes] = await Promise.all([
     env.DB.prepare(`SELECT a.id, a.slug, a.name, a.email, a.plan, a.status, a.sub_status, a.stripe_customer_id, a.stripe_subscription_id, a.created_at,
         COALESCE(u.clicks, 0) AS month_clicks,
         (SELECT COUNT(*) FROM links l WHERE l.account_id = a.id) AS link_count,
@@ -1473,8 +1606,9 @@ async function ownerPage(env, request, url) {
     env.DB.prepare('SELECT account_id, dest_url FROM links LIMIT 50000').all(),
     env.DB.prepare(`${EMAIL_EVENTS_SQL} ORDER BY ts DESC LIMIT 50000`).all(),
     env.DB.prepare('SELECT account_id, month, kind FROM notices LIMIT 50000').all(),
+    env.DB.prepare(`${EMAILS_SQL} ORDER BY ts DESC LIMIT 50000`).all(),
   ]);
-  const emails = emailLog(emailRes.results || [], noticeRes.results || []);
+  const emails = emailLog(emailRes.results || [], noticeRes.results || [], sentRes.results || []);
   const emailsBy = new Map();
   for (const m of emails) emailsBy.set(m.account_id, [...(emailsBy.get(m.account_id) || []), m]);
   const taggedBy = new Map();
@@ -1520,13 +1654,13 @@ async function ownerPage(env, request, url) {
     const list = emails.filter((m) => m.name === name);
     const last = list[0];
     const count = (ok) => list.filter((m) => m.ok === ok).length;
-    return `<tr><td>${esc(name)}</td><td>${fmt(count(true))}</td><td class="${count(false) ? 'bad' : ''}">${fmt(count(false))}</td><td>${fmt(count(null))}</td><td class="small">${last ? emailWhen(last) : '<span class="muted">none yet</span>'}</td></tr>`;
+    return `<tr><td>${esc(name)}</td><td>${fmt(count(true))}</td><td class="${count(false) ? 'bad' : ''}">${fmt(count(false))}</td><td>${fmt(count(null))}</td><td>${share(list.filter((m) => m.tracked && m.ok), (m) => m.opened_at)}</td><td>${share(list.filter((m) => m.tracked && m.ok), (m) => m.clicked_at)}</td><td class="small">${last ? emailWhen(last) : '<span class="muted">none yet</span>'}</td></tr>`;
   }).join('');
-  const emailCard = `<div class="card"><h2>Emails by type</h2><div class="scroll"><table><tr><th>Email</th><th>Sent</th><th>Failed</th><th>Result not recorded</th><th>Last one (UTC)</th></tr>${typeRows}</table></div>
-<p class="small muted" style="margin:8px 0 0">Sent means our email service accepted it. Whether the customer opened it is not tracked.</p></div>`;
+  const emailCard = `<div class="card"><h2>Emails by type</h2><div class="scroll"><table><tr><th>Email</th><th>Sent</th><th>Failed</th><th>Result not recorded</th><th>Opened</th><th>Clicked</th><th>Last one (UTC)</th></tr>${typeRows}</table></div>
+<p class="small muted" style="margin:8px 0 0">Sent means our email service accepted it. Opened and clicked count only emails sent since tracking started. Opens are approximate: some mail apps hide them, and some open every email by themselves.</p></div>`;
   const slugs = new Map(accounts.map((a) => [a.id, a.slug]));
   const latest = emails.filter((m) => slugs.has(m.account_id)).slice(0, 30);
-  const latestCard = `<div class="card"><h2>Latest emails</h2>${latest.length ? `<div class="scroll" style="max-height:420px;overflow-y:auto"><table><tr><th>Time (UTC)</th><th>Customer</th><th>Email</th><th>Result</th></tr>${latest.map((m) => `<tr><td class="small">${emailWhen(m)}</td><td><a href="/owner/accounts/${m.account_id}">${esc(slugs.get(m.account_id))}</a></td><td>${esc(m.name)}</td><td class="small">${emailResult(m)}</td></tr>`).join('')}</table></div>` : '<p class="muted">No emails yet.</p>'}</div>`;
+  const latestCard = `<div class="card"><h2>Latest emails</h2>${latest.length ? `<div class="scroll" style="max-height:420px;overflow-y:auto"><table><tr><th>Customer</th><th>Email</th><th>Sent (UTC)</th><th>Delivered</th><th>Opened</th><th>Clicked</th></tr>${latest.map((m) => `<tr><td><a href="/owner/accounts/${m.account_id}">${esc(slugs.get(m.account_id))}</a></td><td>${esc(m.name)}</td>${emailCells(env, m)}</tr>`).join('')}</table></div>` : '<p class="muted">No emails yet.</p>'}</div>`;
 
   const warnings = [];
   if (!env.RESEND_API_KEY || !env.EMAIL_FROM) warnings.push('Emails are off: set RESEND_API_KEY and EMAIL_FROM.');
@@ -1586,7 +1720,7 @@ async function ownerAccountPage(env, request, url, id) {
   const month = monthKey();
   const since30 = now() - 30 * 86400000;
   const q = (col) => env.DB.prepare(`SELECT ${col} AS k, COUNT(*) AS n FROM clicks WHERE account_id = ? GROUP BY ${col} ORDER BY n DESC LIMIT 8`).bind(a.id).all();
-  const [linksRes, recent, daily, byApp, byOs, byCountry, monthUse, eventsRes, firstsRes, upgradeRow, emailRes, noticeRes] = await Promise.all([
+  const [linksRes, recent, daily, byApp, byOs, byCountry, monthUse, eventsRes, firstsRes, upgradeRow, emailRes, noticeRes, sentRes] = await Promise.all([
     env.DB.prepare(`SELECT l.*, COALESCE(u.clicks, 0) AS month_clicks,
         (SELECT COUNT(*) FROM clicks c WHERE c.link_id = l.id) AS all_clicks,
         (SELECT MAX(ts) FROM clicks c WHERE c.link_id = l.id) AS last_click
@@ -1609,8 +1743,9 @@ async function ownerAccountPage(env, request, url, id) {
     env.DB.prepare(`SELECT ${UPGRADE_COLUMNS} FROM accounts a WHERE a.id = ?`).bind(a.id).first(),
     env.DB.prepare(`${EMAIL_EVENTS_SQL} AND account_id = ? ORDER BY ts DESC LIMIT 500`).bind(a.id).all(),
     env.DB.prepare('SELECT account_id, month, kind FROM notices WHERE account_id = ?').bind(a.id).all(),
+    env.DB.prepare(`${EMAILS_SQL} WHERE account_id = ? ORDER BY ts DESC LIMIT 500`).bind(a.id).all(),
   ]);
-  const emails = emailLog(emailRes.results || [], noticeRes.results || []);
+  const emails = emailLog(emailRes.results || [], noticeRes.results || [], sentRes.results || []);
   const links = linksRes.results || [];
   const events = eventsRes.results || [];
   const firsts = firstsRes || {};
@@ -1659,9 +1794,17 @@ async function ownerAccountPage(env, request, url, id) {
 
   const upgradeHtml = `<div class="card"><h2>Upgrade to Pro</h2><p><b class="${upgrade.cls}">${esc(upgrade.label)}</b></p>${upgradeDetails(up)}</div>`;
 
-  const hasWelcome = emails.some((m) => m.name === 'Welcome');
-  const emailHtml = `<div class="card"><h2>Emails sent to this customer</h2>${emails.length ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>Email</th><th>Result</th></tr>${emails.map((m) => `<tr><td class="small">${emailWhen(m)}</td><td>${esc(m.name)}</td><td class="small">${emailResult(m)}</td></tr>`).join('')}</table></div>` : '<p class="muted">No emails recorded.</p>'}
-<p class="small muted">${hasWelcome ? '' : `The welcome email is recorded only for signups after ${ACTIVITY_SINCE}. `}Sent means our email service accepted it. Signup does not ask customers to confirm their email, and opens are not tracked.</p><p class="small"><a href="mailto:${esc(a.email)}">Write to this customer</a></p></div>`;
+  // Every step of the email flow in order: what was sent and what happened to it, or that it was not sent.
+  const beforeTracking = a.created_at < FULLY_TRACKED_FROM;
+  const emailRows = EMAIL_FLOW.map((step) => {
+    const list = emails.filter((m) => step.names.includes(m.name));
+    const head = (name) => `<td><b>${esc(name)}</b><div class="small muted">${esc(step.when)}</div></td>`;
+    if (list.length) return list.map((m) => `<tr>${head(m.name)}${emailCells(env, m)}</tr>`).join('');
+    const why = step.label === 'Welcome' && beforeTracking ? 'not recorded, they signed up before tracking' : 'not sent';
+    return `<tr>${head(step.label)}<td class="small muted" colspan="4">${why}</td></tr>`;
+  }).join('');
+  const emailHtml = `<div class="card"><h2>Emails to this customer</h2><div class="scroll"><table style="min-width:760px"><tr><th>Email</th><th>Sent (UTC)</th><th>Delivered</th><th>Opened</th><th>Clicked the button</th></tr>${emailRows}</table></div>
+<p class="small muted" style="margin:8px 0 0">Opens are approximate: some mail apps hide them, and some open every email by themselves. A click is a surer sign.${env.RESEND_WEBHOOK_SECRET ? '' : ' Delivered shows after the Resend webhook is connected.'}</p><p class="small"><a href="mailto:${esc(a.email)}">Write to this customer</a></p></div>`;
 
   const activityHtml = `<div class="card"><h2>Activity</h2>${events.length ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>What</th><th>Details</th><th>Device</th><th>Country</th></tr>${events.map(eventRow).join('')}</table></div>` : `<p class="muted">Nothing recorded yet. Logins, pages opened, link errors and payment steps are recorded since ${ACTIVITY_SINCE}.</p>`}</div>`;
 
@@ -1673,10 +1816,11 @@ ${stat('Links', fmt(links.length), `${fmt(links.filter((l) => !l.disabled).lengt
 ${stat('Clicks this month', fmt(monthUse), `limit ${fmt(plan.clickLimit)}`)}
 ${stat('Clicks, all time', fmt(allClicks), `${fmt(chart.total)} in the last 30 days`)}
 </div>
-<div class="grid"><div class="card"><h2>Journey</h2>${journeyHtml}</div><div>${hintsHtml}${upgradeHtml}${emailHtml}</div></div>
+${numberedDayChart(chart, allClicks)}
+<div class="grid" style="margin-bottom:18px"><div class="card"><h2>Journey</h2>${journeyHtml}</div><div>${hintsHtml}${upgradeHtml}</div></div>
+${emailHtml}
 <div class="card"><h2>Links</h2>${links.length ? `<div class="scroll"><table><tr><th>Link</th><th>Destination</th><th>This month</th><th>All time</th><th>Last click</th><th>Created</th></tr>${linkRows}</table></div>` : '<p class="muted">No links yet.</p>'}</div>
-<div class="card"><h2>Clicks per day</h2>${chart.svg}</div>
-<div class="grid">${breakdown(byApp, 'By app', APP_NAMES)}${breakdown(byOs, 'By device', OS_NAMES)}${breakdown(byCountry, 'By country')}</div>
+<div class="grid" style="margin-bottom:18px">${breakdown(byApp, 'By app', APP_NAMES)}${breakdown(byOs, 'By device', OS_NAMES)}${breakdown(byCountry, 'By country')}</div>
 <div class="card"><h2>Latest clicks</h2>${clickRows ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>Link</th><th>Device</th><th>App</th><th>Country</th><th>Referrer</th></tr>${clickRows}</table></div>` : '<p class="muted">No clicks yet.</p>'}</div>
 ${activityHtml}`;
   return layout(env, `Owner: ${a.slug}`, body, { nav: OWNER_NAV, wide: true });
@@ -1713,7 +1857,7 @@ async function route(request, env, ctx) {
   const method = request.method;
 
   // Basic CSRF protection: a POST must come from our own pages.
-  if (method === 'POST' && path !== '/stripe/webhook') {
+  if (method === 'POST' && path !== '/stripe/webhook' && path !== '/resend/webhook') {
     const o = request.headers.get('Origin');
     if (o && o !== url.origin && o !== (env.PUBLIC_ORIGIN || '').replace(/\/+$/, '')) {
       return new Response('Forbidden', { status: 403 });
@@ -1731,6 +1875,18 @@ async function route(request, env, ctx) {
   await ensureSchema(env);
 
   if (path === '/stripe/webhook' && method === 'POST') return stripeWebhook(request, env);
+  if (path === '/resend/webhook' && method === 'POST') return resendWebhook(request, env);
+
+  // The invisible picture in our emails (open), and ?e= on their buttons (click). Works for logged-out customers too.
+  const open = path.match(/^\/e\/(\w+)\.gif$/);
+  if (open) {
+    if (method === 'GET') ctx.waitUntil(markEmail(env, open[1], false));
+    return new Response(PIXEL, { headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store, max-age=0' } });
+  }
+  const from = url.searchParams.get('e');
+  if (from && method === 'GET' && (path === '/app' || path.startsWith('/app/')) && !detectClient(request.headers.get('User-Agent') || '').bot) {
+    ctx.waitUntil(markEmail(env, from, true));
+  }
 
   // Public demo link for the "Try it on your phone" block: behaves like a customer link, logs nothing.
   if (path === '/demo') {
@@ -1858,6 +2014,7 @@ export default {
       env.DB.prepare('DELETE FROM clicks WHERE ts < ?').bind(now() - CONFIG.keepClicksDays * 86400000),
       env.DB.prepare('DELETE FROM resets WHERE expires < ?').bind(now()),
       env.DB.prepare('DELETE FROM events WHERE ts < ?').bind(now() - CONFIG.keepClicksDays * 86400000),
+      env.DB.prepare('DELETE FROM emails WHERE ts < ?').bind(now() - CONFIG.keepClicksDays * 86400000),
     ]);
     await sendFirstLinkReminders(env);
   },

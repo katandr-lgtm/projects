@@ -176,12 +176,17 @@ assert.ok(r.text.includes('MRR'));
 assert.ok(r.text.includes('Upgrade attempts') && r.text.includes('Emails by type') && r.text.includes('Latest emails'));
 assert.ok(r.text.includes('Was on Pro, stopped'));
 r = await req(`/owner/accounts/${accountRow.id}`);
-for (const t of ['Emails sent to this customer', 'Welcome', '1,000 clicks', 'Pro started', 'Pro ended', 'Was on Pro, stopped']) assert.ok(r.text.includes(t), t);
+for (const t of ['Emails to this customer', 'Clicks per day, last 30 days', 'clicks in total, all time', 'First link reminder', 'not sent', 'Welcome', '1,000 clicks', 'Pro started', 'Pro ended', 'Was on Pro, stopped']) assert.ok(r.text.includes(t), t);
 jar = userJar;
 
 // Cross-site POST is refused
 r = await req('/app/links', { method: 'POST', body: { url: dest }, headers: { Origin: 'https://evil.example' } });
 assert.equal(r.status, 403);
+
+// Email tracking: the open picture always answers, an unsigned Resend report is refused
+r = await req('/e/unknowntoken.gif'); assert.equal(r.status, 200);
+r = await req('/app/billing?e=unknowntoken'); assert.equal(r.status, 200);
+r = await req('/resend/webhook', { method: 'POST', body: '{}' }); assert.equal(r.status, 400);
 
 // Public website
 for (const p of ['/', '/pricing', '/brand-referral-bonus', '/terms', '/privacy']) {

@@ -215,7 +215,8 @@ export function privacyPage(env) {
 <h2>Data about our customers</h2><ul>
 <li><b>Account:</b> brand name, email address and a securely hashed password. Used to run your account and send service emails.</li>
 <li><b>Links:</b> the Amazon links you add and the names you give them.</li>
-<li><b>Billing:</b> payments are handled by Stripe. We store your Stripe customer and subscription IDs, never your card details.</li></ul>
+<li><b>Billing:</b> payments are handled by Stripe. We store your Stripe customer and subscription IDs, never your card details.</li>
+<li><b>Emails we send you:</b> when each email was sent, delivered, opened and its button clicked, so we can help you get started.</li></ul>
 <h2>Data about people who click links</h2><p>When someone opens a ${b} link we record the time, the type of device (iPhone, Android or computer), the app it was opened from (for example Instagram), the country and the referring website. <b>We do not store IP addresses</b> and do not use tracking cookies on links. This data is shown to the link owner as statistics and deleted after about 13 months.</p>
 <h2>Cookies</h2><p>We use one cookie to keep you signed in to your workspace. We do not use advertising cookies.</p>
 <h2>Service providers</h2><ul><li>Cloudflare: hosting and database.</li><li>Stripe: payments.</li><li>Resend: sending emails.</li></ul>

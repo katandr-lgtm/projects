@@ -55,6 +55,7 @@
 | STRIPE_WEBHOOK_SECRET | Secret | `whsec_...` |
 | STRIPE_PRICE_PRO | Text | `price_...` от продукта Pro за $10 в месяц |
 | RESEND_API_KEY | Secret | `re_...` |
+| RESEND_WEBHOOK_SECRET | Secret | `whsec_...` из Resend, Webhooks. Адрес `https://go.gotracking.cc/resend/webhook`, события `email.delivered`, `email.bounced`, `email.complained`. Без него на `/owner` не видно, доставлено ли письмо (открытия и клики видны и так) |
 | EMAIL_FROM | Text | `GoTracking <support@gotracking.cc>` |
 | FIRST_LINK_VIDEO_URL | Text | Видео о создании первой ссылки для письма-напоминания. Если пусто, строки про видео в письме нет. |
 | SUPPORT_EMAIL | Text | Адрес поддержки, показывается на сайте и в кабинете |
