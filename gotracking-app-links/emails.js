@@ -52,11 +52,11 @@ export function nearLimitEmail(env, base, name, clicks, stopUrl) {
   ]));
 }
 
-// Free plan, at the monthly limit. Links are never switched off.
+// Free plan, at the monthly limit.
 export function overLimitEmail(env, base, name, stopUrl) {
   return withUnsubscribe(stopUrl, fromVictoria(env, `Your links passed ${LIMIT} clicks`, [
     `Hi ${esc(name)}, your links passed ${LIMIT} clicks this month. That’s the Free limit.`,
-    `We want you to succeed, so we’re not switching your links off. But please upgrade to Pro. It’s only ${PRICE} a month, and clicks are unlimited.`,
+    `We want you to succeed, so your links keep working for now. But please upgrade to Pro. It’s only ${PRICE} a month, and clicks are unlimited.`,
     button(`${base}/app/billing`, 'Upgrade to Pro'),
     'Questions? Just reply.',
   ]));
@@ -70,6 +70,54 @@ export function doubleLimitEmail(env, base, name, stopUrl) {
     button(`${base}/app/billing`, 'Upgrade to Pro'),
     'Something stopping you? Just reply and tell me.',
   ]));
+}
+
+// Free plan, at three times the monthly limit.
+export function tripleLimitEmail(env, base, name, stopUrl) {
+  return withUnsubscribe(stopUrl, fromVictoria(env, `${fmt(PLANS.free.clickLimit * 3)} clicks, wow!`, [
+    `Hi ${esc(name)}, your links just passed ${fmt(PLANS.free.clickLimit * 3)} clicks this month. That’s three times the Free plan, and we love it!`,
+    `Shall we make it official? Pro is ${PRICE} a month, and clicks are unlimited.`,
+    button(`${base}/app/billing`, 'Upgrade to Pro'),
+  ]));
+}
+
+// The four emails about the pause. They tell clients what happens to their links, so unsubscribed clients get them too.
+const PAUSE_AT = fmt(PLANS.free.pauseAt);
+
+// n is 1 at 4,000 clicks and 2 at 4,500.
+export function pauseWarningEmail(env, base, name, clicks, n) {
+  return n === 1
+    ? fromVictoria(env, `${fmt(PLANS.free.pauseWarnings[0])} clicks! And a small heads-up`, [
+      `Hi ${esc(name)}, your links passed ${fmt(PLANS.free.pauseWarnings[0])} clicks this month. You’re on fire!`,
+      `The Free plan covers ${LIMIT}, so at ${PAUSE_AT} we’ll have to pause your links. With Pro they just keep going, for ${PRICE} a month.`,
+      button(`${base}/app/billing`, 'Upgrade to Pro'),
+    ])
+    : fromVictoria(env, `So close to ${PAUSE_AT} clicks`, [
+      `Hi ${esc(name)}, you’re at ${fmt(clicks)} clicks this month. At ${PAUSE_AT} we have to pause links on the Free plan.`,
+      `Let’s not let that happen! Pro takes one minute and costs ${PRICE} a month.`,
+      button(`${base}/app/billing`, 'Upgrade to Pro'),
+      'Any questions? Just reply.',
+    ]);
+}
+
+// At 5,000 clicks, one day before the pause.
+export function pauseNoticeEmail(env, base, name) {
+  return fromVictoria(env, 'We’ll have to pause your links tomorrow', [
+    `Hi ${esc(name)}, your links passed ${PAUSE_AT} clicks this month. Amazing! That’s ${PLANS.free.pauseAt / PLANS.free.clickLimit} times the Free plan, which covers ${LIMIT}.`,
+    `We can’t keep it free at this size, so in one day we’ll have to pause your links. Upgrade to Pro for ${PRICE} a month, and nothing stops.`,
+    button(`${base}/app/billing`, 'Upgrade to Pro'),
+    'Something stopping you? Just reply and tell me.',
+  ]);
+}
+
+// When the links are paused.
+export function linksPausedEmail(env, base, name) {
+  return fromVictoria(env, 'Your links are paused. We’re so sorry!', [
+    `Hi ${esc(name)}, we’re really sorry, but we had to pause your links today.`,
+    `Please come back! Upgrade to Pro for ${PRICE} a month and they work again right away, so you keep getting clicks and your Amazon bonuses.`,
+    button(`${base}/app/billing`, 'Turn my links back on'),
+    'Need help? Just reply.',
+  ]);
 }
 
 // Follow-ups to a Free client who is over the limit and keeps using the service. A different text each time, in this order.
@@ -93,7 +141,7 @@ const FOLLOW_UP_TEXTS = [
     'going Pro is quick. Click the button, pay by card, done.',
     'Your links stay exactly the same, and you can cancel any time.'],
   (c) => ['Can you help us a little?',
-    `your links got ${c} clicks this month, and we keep them running because we want you to win.`,
+    `your links got ${c} clicks this month. We’re really happy for you!`,
     `If this helps your business, please go Pro. ${PRICE} a month helps us keep it fast and reliable for you.`],
 ];
 export const FOLLOW_UPS = FOLLOW_UP_TEXTS.length;
@@ -115,7 +163,7 @@ export function proStartedEmail(env, base, name) {
 // When the Pro subscription ends.
 export function proEndedEmail(env, base, name) {
   return fromVictoria(env, 'You’re back on Free', [
-    `Hi ${esc(name)}, your Pro plan has ended. Your links still work, and you have ${LIMIT} free clicks a month.`,
+    `Hi ${esc(name)}, your Pro plan has ended. Your links are still here, and you have ${LIMIT} free clicks a month.`,
     button(`${base}/app/billing`, 'Go back to Pro'),
     'Did something not work for you? Tell me, I’d love to know.',
   ]);

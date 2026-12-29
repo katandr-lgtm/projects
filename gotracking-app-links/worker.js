@@ -13,7 +13,7 @@
 import { PLANS, MARKETPLACES } from './config.js';
 import { esc, fmt, appLayout, plainLayout, ICONS, FAVICON_SVG } from './ui.js';
 import {
-  welcomeEmail, firstLinkReminderEmail, nearLimitEmail, overLimitEmail, doubleLimitEmail, proStartedEmail, proEndedEmail, resetEmail,
+  welcomeEmail, firstLinkReminderEmail, nearLimitEmail, overLimitEmail, doubleLimitEmail, tripleLimitEmail, pauseWarningEmail, pauseNoticeEmail, linksPausedEmail, proStartedEmail, proEndedEmail, resetEmail,
   FOLLOW_UPS, followUpEmail,
 } from './emails.js';
 import { EMAIL_FLOW, EMAIL_TYPES, emailLog, trackLinks, upgradeState } from './owner-stats.js';
@@ -29,6 +29,8 @@ export { PLANS, MARKETPLACES };
 
 const CONFIG = {
   warnShare: 0.8, // email a Free client at 80% of the monthly clicks
+  pauseAfterHours: 24, // from the 5,000 clicks email to the pause
+  pausedPageButton: true, // the page of a paused link has a button to Amazon
   followUpEveryDays: 2, // days between emails to a Free client who is over the limit and still active (1 = every day)
   sessionDays: 30,
   resetHours: 2,
@@ -463,6 +465,8 @@ const EVENT_NAMES = {
   profile_updated: 'Changed profile',
   password_changed: 'Changed password',
   email: 'Email to customer',
+  links_paused: 'Links paused at the Free limit',
+  links_unpaused: 'Links turned back on by you',
   reminders_off: 'Unsubscribed from emails about Pro',
 };
 
@@ -514,7 +518,9 @@ async function currentAccount(env, request) {
   if (!account) return null;
   const payload = `${account.id}.${exp}.${account.pass_hash.slice(-10)}`;
   const good = b64(await hmac(env.APP_SECRET, 'user:' + payload));
-  return safeEqual(good, sig) ? account : null;
+  if (!safeEqual(good, sig)) return null;
+  account.free_paused = await isFreePaused(env, account);
+  return account;
 }
 
 async function makeOwnerSession(env) {
@@ -662,7 +668,57 @@ async function noticeOnce(env, accountId, kind) {
   return (r.meta && r.meta.changes) > 0;
 }
 
-// Emails that suggest Pro (800, 1,000 and 2,000 clicks, and the follow-ups): at most one per client per day.
+// Free links are paused when this month has a 'free_pause' notice. So a new month or Pro turns them on again by itself.
+// A 'pause_off' notice means no pause this month: the owner turned the links back on, or the client was on Pro this month.
+const FREE_PAUSED_SQL = `EXISTS (SELECT 1 FROM notices n WHERE n.account_id = a.id AND n.month = ? AND n.kind = 'free_pause')`;
+
+async function isFreePaused(env, account) {
+  if (account.plan !== 'free') return false;
+  return Boolean(await env.DB.prepare(`SELECT 1 FROM notices WHERE account_id = ? AND month = ? AND kind = 'free_pause'`).bind(account.id, monthKey()).first());
+}
+
+async function noPauseThisMonth(env, accountId) {
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, ?, 'pause_off')`).bind(accountId, monthKey()),
+    env.DB.prepare(`DELETE FROM notices WHERE account_id = ? AND month = ? AND kind = 'free_pause'`).bind(accountId, monthKey()),
+  ]);
+}
+
+// From 5,000 clicks: the email that says the links pause in one day, and one day after it was sent, the pause and its email.
+// Nothing is paused unless that first email really went out. The daily cron tries again if it failed.
+async function pauseStep(env, account, base, daily = false) {
+  const month = monthKey();
+  const wait = CONFIG.pauseAfterHours * 3600000;
+  const told = await env.DB.prepare(`SELECT MIN(ts) AS ts FROM emails WHERE account_id = ? AND name = 'pause notice email' AND ok = 1 AND ts >= ?`)
+    .bind(account.id, Date.parse(`${month}-01T00:00:00Z`)).first();
+  if (!told || !told.ts) {
+    if (monthKey(new Date(now() + wait)) !== month) return; // a new month starts first, with new free clicks
+    if (!(await noticeOnce(env, account.id, 'pause_notice')) && !daily) return;
+    await takeUpgradeDay(env, account.id);
+    await sendClientEmail(env, account, 'pause notice email', pauseNoticeEmail(env, base, account.name));
+    return;
+  }
+  if (now() - told.ts < wait || !(await noticeOnce(env, account.id, 'free_pause'))) return;
+  await logEvent(env, account.id, 'links_paused');
+  await sendClientEmail(env, account, 'links paused email', linksPausedEmail(env, base, account.name));
+  if (env.OWNER_EMAIL) {
+    await sendEmail(env, env.OWNER_EMAIL, `Free client paused: ${account.slug}`,
+      `<p>${esc(account.slug)} (${esc(account.email)}) passed ${fmt(PLANS.free.pauseAt)} clicks this month and did not upgrade in one day. Their links are paused until they upgrade or the month ends.</p><p><a href="${base}/owner/accounts/${account.id}">Turn the links back on</a></p>`);
+  }
+}
+
+// Every day (cron): all Free clients from 5,000 clicks, also when nobody clicked today.
+export async function sendPauses(env) {
+  const base = (env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM || !base) return;
+  const res = await env.DB.prepare(`SELECT a.id, a.name, a.email, a.slug, a.plan FROM accounts a JOIN usage u ON u.account_id = a.id AND u.month = ?
+    WHERE a.status = 'active' AND a.plan = 'free' AND u.clicks >= ?
+      AND NOT EXISTS (SELECT 1 FROM notices n WHERE n.account_id = a.id AND n.month = u.month AND n.kind IN ('free_pause', 'pause_off'))
+    LIMIT 500`).bind(monthKey(), PLANS.free.pauseAt).all();
+  for (const a of res.results || []) await pauseStep(env, a, base, true);
+}
+
+// Emails that suggest Pro (800, 1,000, 2,000 and 3,000 clicks, and the follow-ups): at most one per client per day.
 // The day is stored in the month column of notices.
 const dayKey = (ts = now()) => new Date(ts).toISOString().slice(0, 10);
 
@@ -688,17 +744,33 @@ export async function usageNotices(env, account, clicks, base) {
   }
 }
 
-// The 800, 1,000 or 2,000 clicks email, each once a month, never to an unsubscribed client. If another email about Pro went out today, it waits for the next day.
+// The email for the number of clicks, each once a month. From 4,000 clicks they are about the pause and always go out.
+// The 800 to 3,000 clicks emails suggest Pro: never to an unsubscribed client, and if another one went out today, it waits for the next day.
 async function clickEmail(env, account, clicks, base) {
   const limit = PLANS.free.clickLimit;
   if (clicks < Math.floor(limit * CONFIG.warnShare)) return false;
-  const kind = clicks >= limit * 2 ? 'double' : clicks >= limit ? 'over' : 'warn';
+  if (clicks >= PLANS.free.pauseWarnings[0]) {
+    const off = await env.DB.prepare(`SELECT 1 FROM notices WHERE account_id = ? AND month = ? AND kind = 'pause_off'`).bind(account.id, monthKey()).first();
+    if (!off && clicks >= PLANS.free.pauseAt) {
+      await pauseStep(env, account, base);
+      return true;
+    }
+    if (!off) {
+      const n = clicks >= PLANS.free.pauseWarnings[1] ? 2 : 1;
+      if (!(await noticeOnce(env, account.id, `pause_warning_${n}`))) return false;
+      await takeUpgradeDay(env, account.id); // no follow-up on the same day
+      await sendClientEmail(env, account, `pause warning ${n} email`, pauseWarningEmail(env, base, account.name, clicks, n));
+      return true;
+    }
+  }
+  const kind = clicks >= limit * 3 ? 'triple' : clicks >= limit * 2 ? 'double' : clicks >= limit ? 'over' : 'warn';
   const done = await env.DB.prepare(`SELECT 1 FROM notices WHERE account_id = ? AND ((month = ? AND kind = ?) OR (month = ? AND kind = 'upgrade_day') OR kind = 'no_followups') LIMIT 1`)
     .bind(account.id, monthKey(), kind, dayKey()).first();
   if (done || !(await takeUpgradeDay(env, account.id)) || !(await noticeOnce(env, account.id, kind))) return false;
   const stop = await unsubscribeUrl(env, base, account.id);
   if (kind === 'warn') await sendClientEmail(env, account, 'near limit email', nearLimitEmail(env, base, account.name, clicks, stop));
   else if (kind === 'over') await sendClientEmail(env, account, 'over limit email', overLimitEmail(env, base, account.name, stop));
+  else if (kind === 'triple') await sendClientEmail(env, account, 'triple limit email', tripleLimitEmail(env, base, account.name, stop));
   else await sendClientEmail(env, account, 'double limit email', doubleLimitEmail(env, base, account.name, stop));
   return true;
 }
@@ -718,7 +790,7 @@ export async function sendFollowUps(env) {
       AND NOT EXISTS (SELECT 1 FROM notices n WHERE n.account_id = a.id AND n.kind = 'no_followups')
     LIMIT 500`).bind(monthKey(), PLANS.free.clickLimit, now() - 86400000).all();
   for (const a of res.results || []) {
-    // The 1,000 or 2,000 clicks email comes first if it is still due.
+    // An email for the number of clicks comes first if it is still due.
     if (await clickEmail(env, a, a.clicks, base)) continue;
     if (a.last_day && a.last_day > dayKey(now() - CONFIG.followUpEveryDays * 86400000)) continue;
     if (!(await takeUpgradeDay(env, a.id))) continue;
@@ -747,11 +819,11 @@ async function unsubscribe(request, env, url) {
     return html(messagePage(env, 'Link not found', 'This link is not complete. Reply to our email and we will unsubscribe you.'), 404);
   }
   if (request.method !== 'POST') {
-    return html(layout(env, 'Unsubscribe', `<div class="card center"><h1>Unsubscribe?</h1><p class="muted">You will not get our emails about Pro any more. Your links keep working.</p><form method="post" action="/unsubscribe?a=${id}&amp;s=${esc(sig)}"><button class="btn lg block">Unsubscribe</button></form></div>`));
+    return html(layout(env, 'Unsubscribe', `<div class="card center"><h1>Unsubscribe?</h1><p class="muted">You will not get our emails about Pro any more. We only write if something changes with your account or your links.</p><form method="post" action="/unsubscribe?a=${id}&amp;s=${esc(sig)}"><button class="btn lg block">Unsubscribe</button></form></div>`));
   }
   const r = await env.DB.prepare(`INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, 'once', 'no_followups')`).bind(id).run();
   if (r.meta && r.meta.changes) await logEvent(env, id, 'reminders_off', '', request);
-  return html(messagePage(env, 'You are unsubscribed', 'We will not send you emails about Pro any more. Your links keep working.'));
+  return html(messagePage(env, 'You are unsubscribed', 'We will not send you emails about Pro any more. We only write if something changes with your account or your links.'));
 }
 
 // ---------------------------------------------------------------------------
@@ -760,12 +832,14 @@ async function unsubscribe(request, env, url) {
 
 async function handleLink(request, env, ctx, slug, code) {
   const row = await env.DB.prepare(
-    `SELECT l.id AS link_id, l.dest_url, l.disabled, l.label, a.id AS account_id, a.status, a.plan, a.email, a.name, a.slug
+    `SELECT l.id AS link_id, l.dest_url, l.disabled, l.label, a.id AS account_id, a.status, a.plan, a.email, a.name, a.slug,
+       ${FREE_PAUSED_SQL} AS free_paused
      FROM links l JOIN accounts a ON a.id = l.account_id WHERE a.slug = ? AND l.code = ?`)
-    .bind(slug, code).first();
+    .bind(monthKey(), slug, code).first();
 
   if (!row || row.disabled) return html(messagePage(env, 'Link not found', 'This link does not exist or was turned off by its owner.'), 404);
   if (row.status !== 'active') return html(messagePage(env, 'Link paused', 'This link is paused. Please check back later.'), 200);
+  if (row.plan === 'free' && row.free_paused) return html(pausedPage(env, row.dest_url), 200, { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
 
   const ua = request.headers.get('User-Agent') || '';
   const client = detectClient(ua);
@@ -807,6 +881,12 @@ async function handleLink(request, env, ctx, slug, code) {
     return new Response(null, { status: 302, headers: { Location: buildAppLinks(dest).android, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
   }
   return html(openPage(env, dest, client), 200, { 'Referrer-Policy': 'no-referrer' });
+}
+
+// What a shopper sees when a Free client's links are paused. No click is counted.
+export function pausedPage(env, dest) {
+  if (!CONFIG.pausedPageButton) return messagePage(env, 'Link paused', 'This link is paused. Please check back later.');
+  return layout(env, 'Link paused', `<div class="card center"><h1>This link is taking a break</h1><p class="muted">You can still see the product on Amazon.</p><p><a class="btn lg block" rel="noreferrer" href="${esc(dest)}">Continue to Amazon</a></p></div>`);
 }
 
 // Tries the Amazon app first, then falls back to the same URL in the browser.
@@ -1049,6 +1129,13 @@ export function qrSvg(text) {
   return q.createSvgTag({ cellSize: 6, margin: 3, scalable: true });
 }
 
+// For a Free client over the limit, in the workspace.
+function overLimitText(account) {
+  return account.free_paused
+    ? '<b>Your links are paused.</b> Upgrade to Pro and they work again right away. On Free they come back on the 1st of next month.'
+    : `You passed the Free limit. At ${fmt(PLANS.free.pauseAt)} clicks in a month we pause Free links.`;
+}
+
 function usageBlock(account, clicks) {
   const plan = PLANS[account.plan] || PLANS.free;
   if (plan.key === 'pro') {
@@ -1058,7 +1145,7 @@ function usageBlock(account, clicks) {
   const over = clicks >= plan.clickLimit;
   return `<div class="stat"><span class="k">Clicks this month</span><b>${fmt(clicks)} <span class="muted" style="font-size:15px;font-weight:400">of ${fmt(plan.clickLimit)}</span></b>
 <div class="bar" style="margin:8px 0"><i style="width:${pct}%"></i></div>
-<span class="small ${over ? 'warn' : 'muted'}">${over ? 'You passed the Free limit. Your links keep working. <a href="/app/billing">Upgrade to Pro</a>' : 'Free plan. Resets on the 1st of each month.'}</span></div>`;
+<span class="small ${over ? 'warn' : 'muted'}">${over ? `${overLimitText(account)} <a href="/app/billing">Upgrade to Pro</a>` : 'Free plan. Resets on the 1st of each month.'}</span></div>`;
 }
 
 // Clicks per day with the number over every bar, for the customer page of the owner.
@@ -1328,7 +1415,7 @@ async function billingPage(env, request, url, account) {
   const pct = Math.min(100, Math.round((clicks / PLANS.free.clickLimit) * 100));
 
   const freeUsage = isPro ? '' : `<div style="margin-bottom:18px"><div class="small muted">Clicks this month: <b style="color:var(--ink)">${fmt(clicks)}</b> of ${fmt(PLANS.free.clickLimit)}</div><div class="bar" style="margin-top:6px"><i style="width:${pct}%"></i></div>
-<div class="small ${clicks >= PLANS.free.clickLimit ? 'warn' : 'muted'}" style="margin-top:6px">${clicks >= PLANS.free.clickLimit ? 'You passed the Free limit. Your links keep working.' : 'Resets on the 1st of each month.'}</div></div>`;
+<div class="small ${clicks >= PLANS.free.clickLimit ? 'warn' : 'muted'}" style="margin-top:6px">${clicks >= PLANS.free.clickLimit ? overLimitText(account) : 'Resets on the 1st of each month.'}</div></div>`;
   const freeBottom = isPro ? '' : (can
     ? `<form method="post" action="/app/billing/checkout"><button class="btn lg block" data-cta="checkout_pro" data-cta-loc="billing_free_column">Upgrade to Pro, $${PLANS.pro.price}/month</button></form>`
     : `<p class="muted small">Online payment opens soon. To get Pro now, write to ${support}.</p>`);
@@ -1348,9 +1435,9 @@ ${account.sub_status && !['active', 'canceled'].includes(account.sub_status) ? `
 <ul>${li('Unlimited links')}${li(`${fmt(PLANS.free.clickLimit)} clicks per month`)}${li('Opens the Amazon app on iPhone and Android')}${li('Amazon Attribution tags kept')}${li('Click stats')}</ul>
 ${freeUsage}${freeBottom}</div>
 <div class="plan featured">${isPro ? current : '<span class="pop">Recommended</span>'}<h3>Pro</h3><div class="price">$${PLANS.pro.price}<span> / month</span></div>
-<ul>${li('Everything in Free')}${li('<b>Unlimited clicks</b>')}${li('Priority email support')}${li('Cancel any time, links keep working')}</ul>
+<ul>${li('Everything in Free')}${li('<b>Unlimited clicks</b>')}${li('Priority email support')}${li('Cancel any time')}</ul>
 ${proUsage}${proBottom}</div></div>
-<p class="small muted" style="margin-top:18px">Over the Free limit your links keep working. Questions about billing? Write to ${support}.</p>`;
+<p class="small muted" style="margin-top:18px">On Free, links pause one day after ${fmt(PLANS.free.pauseAt)} clicks in a month and come back on the 1st of the next month. We email you before that. Questions about billing? Write to ${support}.</p>`;
   return page(env, account, 'billing', 'Plan and billing', body);
 }
 
@@ -1445,7 +1532,7 @@ function helpPage(env, request, account) {
 <details><summary>My link says "No Attribution tag"</summary><p>The link works, but Amazon cannot credit the sale to you. Open the link, click Edit, and paste the click-through URL from Amazon Attribution instead.</p></details>
 <details><summary>Can I change where a link goes?</summary><p>Yes. Open the link, change the Amazon link in Edit and save. Everyone who clicks from now on goes to the new page.</p></details>
 <details><summary>Why do my clicks here differ from Amazon's numbers?</summary><p>We do not count bots and link previews, and Amazon counts in its own way and time zone. Small differences are normal.</p></details>
-<details><summary>What happens over ${fmt(PLANS.free.clickLimit)} clicks on Free?</summary><p>Your links keep working. We email you and suggest Pro for unlimited clicks.</p></details>
+<details><summary>What happens over ${fmt(PLANS.free.clickLimit)} clicks on Free?</summary><p>Your links keep working, and we email you about Pro. At ${fmt(PLANS.free.pauseAt)} clicks in a month we tell you by email, and one day later we pause your links. They work again right after you upgrade, or on the 1st of the next month.</p></details>
 </div></div>
 <div class="card"><h2>Need help?</h2><p class="muted">Write to ${support}. We usually answer within one business day.</p></div>`;
   return page(env, account, 'help', 'Help', body);
@@ -1554,6 +1641,7 @@ async function stripeWebhook(request, env) {
         .bind(active ? 'pro' : 'free', deleted ? 'canceled' : obj.status, obj.customer, active ? obj.id : null, a.id).run();
       if ((a.sub_status || '') !== (deleted ? 'canceled' : obj.status)) await logEvent(env, a.id, 'subscription', deleted ? 'canceled' : String(obj.status || ''));
       if (a.plan === 'pro' && !active) {
+        await noPauseThisMonth(env, a.id); // this month's clicks were made on Pro
         await takeUpgradeDay(env, a.id); // no other email about Pro on the same day
         await sendClientEmail(env, a, 'Pro ended email', proEndedEmail(env, base, a.name));
       }
@@ -1604,6 +1692,10 @@ const EMAIL_EVENTS_SQL = `SELECT account_id, ts, type, detail FROM events WHERE 
 
 // Set by the unsubscribe link in the emails that suggest Pro.
 const isUnsubscribed = (notices, id) => (notices || []).some((n) => n.kind === 'no_followups' && n.account_id === id);
+const isLimitPaused = (a) => Boolean(a.plan === 'free' && a.free_paused);
+const ownerStatus = (a) => (a.status !== 'active' ? '<span class="bad">Paused</span>'
+  : isLimitPaused(a) ? `<span class="bad">Paused at ${fmt(PLANS.free.pauseAt)} clicks</span>` : '<span class="ok">Active</span>');
+const unpauseButton = (a) => (isLimitPaused(a) ? `<form class="inline" method="post" action="/owner/accounts/${a.id}"><input type="hidden" name="action" value="unpause"><button class="btn small">Turn links back on</button></form>\n` : '');
 const UNSUBSCRIBED = '<span class="badge warn">Unsubscribed</span>';
 
 const isPayingAccount = (a) => Boolean(a.plan === 'pro' && a.stripe_subscription_id && ACTIVE_STATUSES.has(a.sub_status || ''));
@@ -1664,6 +1756,7 @@ async function ownerPage(env, request, url) {
   const since7 = now() - 7 * 86400000;
   const [res, totalsRes, daily, destRes, emailRes, noticeRes, sentRes] = await Promise.all([
     env.DB.prepare(`SELECT a.id, a.slug, a.name, a.email, a.plan, a.status, a.sub_status, a.stripe_customer_id, a.stripe_subscription_id, a.created_at,
+        ${FREE_PAUSED_SQL} AS free_paused,
         COALESCE(u.clicks, 0) AS month_clicks,
         (SELECT COUNT(*) FROM links l WHERE l.account_id = a.id) AS link_count,
         (SELECT COUNT(*) FROM links l WHERE l.account_id = a.id AND l.disabled = 0) AS active_links,
@@ -1674,7 +1767,7 @@ async function ownerPage(env, request, url) {
         (SELECT MAX(ts) FROM events e WHERE e.account_id = a.id) AS last_seen,
         (SELECT COUNT(*) FROM events e WHERE e.account_id = a.id AND e.type = 'login') AS logins,
         (SELECT COUNT(*) FROM events e WHERE e.account_id = a.id AND e.type = 'link_error') AS link_errors,${UPGRADE_COLUMNS}
-      FROM accounts a LEFT JOIN usage u ON u.account_id = a.id AND u.month = ? ORDER BY a.id DESC LIMIT 2000`).bind(since30, month).all(),
+      FROM accounts a LEFT JOIN usage u ON u.account_id = a.id AND u.month = ? ORDER BY a.id DESC LIMIT 2000`).bind(month, since30, month).all(),
     env.DB.prepare('SELECT (SELECT COUNT(*) FROM links) AS links, (SELECT COUNT(*) FROM clicks) AS clicks').first(),
     env.DB.prepare('SELECT CAST((ts / 86400000) AS INTEGER) AS d, COUNT(*) AS n FROM clicks WHERE ts >= ? GROUP BY d').bind(since30).all(),
     env.DB.prepare('SELECT account_id, dest_url FROM links LIMIT 50000').all(),
@@ -1758,8 +1851,8 @@ async function ownerPage(env, request, url) {
 <td class="${over ? 'warn' : ''}">${fmt(a.month_clicks)}</td><td>${fmt(a.clicks_30)}</td><td>${fmt(a.all_clicks)}</td>
 <td class="small">${ago(lastActivity)}<div class="muted">${fmt(a.logins)} login${a.logins === 1 ? '' : 's'}</div><div class="muted">last click: ${a.last_click ? ago(a.last_click) : 'none'}</div></td>
 <td class="small">${fmtDate(a.created_at)}</td>
-<td>${a.status === 'active' ? '<span class="ok">Active</span>' : '<span class="bad">Paused</span>'}</td>
-<td><form class="inline" method="post" action="/owner/accounts/${a.id}"><input type="hidden" name="action" value="${a.status === 'active' ? 'pause' : 'activate'}"><button class="btn ghost small">${a.status === 'active' ? 'Pause' : 'Activate'}</button></form>
+<td>${ownerStatus(a)}</td>
+<td>${unpauseButton(a)}<form class="inline" method="post" action="/owner/accounts/${a.id}"><input type="hidden" name="action" value="${a.status === 'active' ? 'pause' : 'activate'}"><button class="btn ghost small">${a.status === 'active' ? 'Pause' : 'Activate'}</button></form>
 <form class="inline" method="post" action="/owner/accounts/${a.id}"><input type="hidden" name="action" value="${a.plan === 'pro' ? 'free' : 'pro'}"><button class="btn ghost small">${a.plan === 'pro' ? 'Set Free' : 'Give Pro'}</button></form></td></tr>`;
   }).join('');
 
@@ -1770,7 +1863,7 @@ async function ownerPage(env, request, url) {
 ${stat('Customers', fmt(accounts.length), `${fmt(newWeek)} new in the last 7 days`)}
 ${stat('Paying (Pro)', fmt(paying.length), `MRR $${fmt(paying.length * PLANS.pro.price)}`)}
 ${stat('Links', fmt(totals.links), `${fmt(withLinks)} customers created links`)}
-${stat('Clicks this month', fmt(monthTotal), `${fmt(overFree.length)} Free accounts over the limit`)}
+${stat('Clicks this month', fmt(monthTotal), `${fmt(overFree.length)} Free accounts over the limit${accounts.some(isLimitPaused) ? `, ${fmt(accounts.filter(isLimitPaused).length)} paused` : ''}`)}
 ${stat('Clicks, all time', fmt(totals.clicks), `${fmt(withClicks)} customers got clicks`)}
 ${stat('Tried to upgrade', fmt(accounts.filter((a) => a.upgrade.tried).length), `${fmt(linkMakers.filter((a) => a.upgrade.tried).length)} of ${fmt(linkMakers.length)} customers with links`)}
 ${stat('Emails to customers', fmt(emails.length), `${fmt(emails.filter((m) => m.ok === false).length)} failed`)}
@@ -1781,7 +1874,7 @@ ${emailCard}
 ${latestCard}
 <div class="card"><h2>Clicks per day, all customers</h2>${chart.svg}<p class="small muted" style="margin:8px 0 0">${fmt(chart.total)} clicks in the last 30 days</p></div>
 <div class="card"><h2>Customers</h2><div class="scroll"><table><tr><th>Customer</th><th>Stage</th><th>Plan</th><th style="min-width:125px">Upgrade to Pro</th><th style="min-width:100px">Emails</th><th>Links</th><th>Clicks this month</th><th>Last 30 days</th><th>All time</th><th>Last activity</th><th>Joined</th><th>Status</th><th></th></tr>${rows || '<tr><td colspan="13" class="muted">No customers yet.</td></tr>'}</table></div>
-<p class="small muted">Click a customer to see their links, destinations and recent clicks. Pause stops all of a customer's links (they show "Link paused"). Give Pro sets the plan by hand, without Stripe, for example for a partner.</p></div>
+<p class="small muted">Click a customer to see their links, destinations and recent clicks. Pause stops all of a customer's links (they show "Link paused"). Links also pause by themselves one day after a Free customer gets the ${fmt(PLANS.free.pauseAt)} clicks email. Turn links back on lifts that until the end of the month. Give Pro sets the plan by hand, without Stripe, for example for a partner.</p></div>
 <form method="post" action="/owner/logout"><button class="btn ghost small">Log out of owner page</button></form>`;
   return layout(env, 'Owner', body, { nav: OWNER_NAV, wide: true });
 }
@@ -1790,6 +1883,7 @@ async function ownerAccountPage(env, request, url, id) {
   if (!(await isOwner(env, request))) return ownerLogin(env, url);
   const a = await accountById(env, id);
   if (!a) return layout(env, 'Owner', '<div class="card"><h1>No such account</h1><p><a href="/owner">Back to all customers</a></p></div>', { nav: OWNER_NAV });
+  a.free_paused = await isFreePaused(env, a);
   const base = origin(env, request);
   const month = monthKey();
   const since30 = now() - 30 * 86400000;
@@ -1886,7 +1980,7 @@ async function ownerAccountPage(env, request, url, id) {
   const activityHtml = `<div class="card"><h2>Activity</h2>${events.length ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>What</th><th>Details</th><th>Device</th><th>Country</th></tr>${events.map(eventRow).join('')}</table></div>` : `<p class="muted">Nothing recorded yet. Logins, pages opened, link errors and payment steps are recorded since ${ACTIVITY_SINCE}.</p>`}</div>`;
 
   const body = `${flash(url)}<p class="small"><a href="/owner">All customers</a></p>
-<div class="ph"><div><h1>${esc(a.name)} <span class="muted" style="font-weight:400">/${esc(a.slug)}</span></h1><p class="muted">${esc(a.email)} · joined ${fmtTime(a.created_at)} UTC · last seen ${firsts.last_seen ? ago(firsts.last_seen) : 'unknown'} · ${a.status === 'active' ? '<span class="ok">Active</span>' : '<span class="bad">Paused</span>'}${unsubscribed ? ` · ${UNSUBSCRIBED}` : ''}</p></div></div>
+<div class="ph"><div><h1>${esc(a.name)} <span class="muted" style="font-weight:400">/${esc(a.slug)}</span></h1>${unpauseButton(a)}<p class="muted">${esc(a.email)} · joined ${fmtTime(a.created_at)} UTC · last seen ${firsts.last_seen ? ago(firsts.last_seen) : 'unknown'} · ${ownerStatus(a)}${unsubscribed ? ` · ${UNSUBSCRIBED}` : ''}</p></div></div>
 <div class="grid" style="margin-bottom:18px">
 ${stat('Plan', esc(plan.name), billing)}
 ${stat('Links', fmt(links.length), `${fmt(links.filter((l) => !l.disabled).length)} on, ${fmt(links.filter((l) => hasTag(l.dest_url)).length)} with Attribution tag`)}
@@ -1907,6 +2001,11 @@ async function ownerAction(request, env, id) {
   const f = await form(request);
   const a = await accountById(env, id);
   if (!a) return back('/owner', { err: 'No such account.' });
+  if (f.action === 'unpause') {
+    await noPauseThisMonth(env, a.id);
+    await logEvent(env, a.id, 'links_unpaused');
+    return back('/owner', { ok: `${a.slug}: links are on again until the end of the month.` });
+  }
   const map = {
     pause: ['UPDATE accounts SET status = ? WHERE id = ?', 'paused'],
     activate: ['UPDATE accounts SET status = ? WHERE id = ?', 'active'],
@@ -1915,6 +2014,7 @@ async function ownerAction(request, env, id) {
   };
   const m = map[f.action];
   if (!m) return back('/owner', { err: 'Unknown action.' });
+  if (f.action === 'free' && a.plan === 'pro') await noPauseThisMonth(env, a.id); // this month's clicks were made on Pro
   await env.DB.prepare(m[0]).bind(m[1], a.id).run();
   return back('/owner', { ok: `${a.slug}: done.` });
 }
@@ -2096,6 +2196,7 @@ export default {
       env.DB.prepare('DELETE FROM emails WHERE ts < ?').bind(now() - CONFIG.keepClicksDays * 86400000),
     ]);
     await sendFirstLinkReminders(env);
+    await sendPauses(env);
     await sendFollowUps(env);
   },
 };

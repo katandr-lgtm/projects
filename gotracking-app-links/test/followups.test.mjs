@@ -24,11 +24,12 @@ function d1() {
 let copy = 0;
 async function world(t, start) {
   // A fresh copy of the module, because it remembers that the tables exist.
-  const { default: worker, sendFollowUps, usageNotices } = await import(`../worker.js?copy=${++copy}`);
+  const { default: worker, sendFollowUps, sendPauses, usageNotices } = await import(`../worker.js?copy=${++copy}`);
   const DB = d1(); const sent = [];
   const env = { DB, RESEND_API_KEY: 'x', APP_SECRET: 's'.repeat(40), EMAIL_FROM: 'GoTracking <support@gotracking.cc>', BRAND_NAME: 'GoTracking', PUBLIC_ORIGIN: BASE };
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(start) });
-  t.mock.method(globalThis, 'fetch', async (u, o) => { sent.push({ day: new Date().toISOString().slice(0, 10), ...JSON.parse(o.body) }); return new Response('{}'); });
+  let failing = false;
+  t.mock.timers.reset(); t.mock.timers.enable({ apis: ['Date'], now: Date.parse(start) });
+  t.mock.method(globalThis, 'fetch', async (u, o) => { if (failing) return new Response('no', { status: 500 }); sent.push({ day: new Date().toISOString().slice(0, 10), ...JSON.parse(o.body) }); return new Response('{}'); });
   const ctx = { waitUntil() {}, passThroughOnException() {} };
   await worker.scheduled({}, env); // creates the tables
   DB.raw.prepare(`INSERT INTO accounts (id, slug, name, email, pass_hash, plan, status, created_at) VALUES (1, 'ann', 'Ann', 'ann@example.com', 'x', 'free', 'active', 1)`).run();
@@ -40,7 +41,7 @@ async function world(t, start) {
     DB.raw.prepare('INSERT INTO clicks (link_id, account_id, ts) VALUES (1, 1, ?)').run(Date.now());
     await usageNotices(env, { id: 1, plan: 'free', slug: 'ann', name: 'Ann', email: 'ann@example.com' }, total, BASE);
   };
-  return { sent, click, DB, open: (u, o) => worker.fetch(new Request(u, o), env, ctx), cron: () => sendFollowUps(env), wait: (hours) => t.mock.timers.tick(hours * 3600000) };
+  return { sent, click, DB, open: (u, o) => worker.fetch(new Request(u, o), env, ctx), cron: () => sendFollowUps(env), pauses: () => sendPauses(env), fail: (x) => { failing = x; }, wait: (hours) => t.mock.timers.tick(hours * 3600000) };
 }
 
 test('active client over the limit: one email a day at most, a new text every second day', async (t) => {
@@ -105,4 +106,41 @@ test('every follow-up: Upgrade to Pro opens the billing page, name is escaped, n
     assert.ok(m.html.includes('Hi &lt;b&gt;X&lt;/b&gt;,') && m.html.includes('<p>Victoria</p>'));
     assert.ok(!/\u2014|undefined/.test(m.subject + m.html));
   }
+});
+
+test('3,000 to 5,000 clicks: warnings, then the pause one day after the 5,000 clicks email, and the 1st turns links on', async (t) => {
+  const w = await world(t, '2026-12-02T10:00:00Z');
+  w.DB.raw.prepare(`INSERT INTO links (id, account_id, code, dest_url, kind, market, created_at) VALUES (1, 1, 'mug', 'https://www.amazon.com/dp/B000000001?maas=maas_x', 'product', 'amazon.com', 1)`).run();
+  const open = async () => { const r = await w.open(`${BASE}/ann/mug`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120' } }); return r.status === 302 ? 'amazon' : (await r.text()).includes('taking a break') ? 'paused' : r.status; };
+  const last = () => w.sent.at(-1).subject;
+  w.DB.raw.exec(`INSERT INTO notices (account_id, month, kind) VALUES (1, 'once', 'no_followups')`); // unsubscribed clients get the warnings too
+  await w.click(3000); assert.equal(w.sent.length, 0);
+  await w.click(1000); assert.equal(last(), '4,000 clicks! And a small heads-up');
+  await w.click(500); assert.equal(last(), 'So close to 5,000 clicks', 'same day is fine');
+  await w.click(499); await w.click(1); await w.click(1); assert.equal(last(), 'We’ll have to pause your links tomorrow');
+  assert.equal(w.sent.length, 3);
+  assert.ok(w.sent.every((m) => !m.headers && !/nsubscribe/.test(m.html) && !/\u2014|undefined/.test(m.subject + m.html)));
+  w.wait(23); await w.click(1); await w.pauses(); assert.equal(await open(), 'amazon');
+  w.wait(1.1); await w.pauses(); assert.equal(last(), 'Your links are paused. We’re so sorry!'); assert.equal(await open(), 'paused');
+  await w.pauses(); await w.cron(); assert.equal(w.sent.length, 4);
+  w.DB.raw.exec(`UPDATE accounts SET plan = 'pro'`); assert.equal(await open(), 'amazon', 'Pro turns links on at once');
+  w.DB.raw.exec(`UPDATE accounts SET plan = 'free'`); assert.equal(await open(), 'paused');
+  w.wait(24 * 30); assert.equal(await open(), 'amazon', 'a new month');
+});
+
+test('3,000 clicks email suggests Pro and has Unsubscribe', async (t) => {
+  const w = await world(t, '2026-12-02T10:00:00Z');
+  await w.click(3000);
+  assert.equal(w.sent[0].subject, '3,000 clicks, wow!'); assert.ok(w.sent[0].headers['List-Unsubscribe']);
+});
+
+test('no pause: email failed, last day of the month, turned back on by the owner', async (t) => {
+  const w = await world(t, '2026-12-10T10:00:00Z');
+  w.fail(true); await w.click(5000); w.wait(48); await w.click(1);
+  const n = (k) => w.DB.raw.prepare('SELECT COUNT(*) AS n FROM notices WHERE kind = ?').get(k).n;
+  assert.equal(n('free_pause'), 0, 'never paused without the email');
+  w.fail(false); await w.pauses(); assert.equal(w.sent.at(-1).subject, 'We’ll have to pause your links tomorrow');
+  w.DB.raw.exec(`INSERT INTO notices (account_id, month, kind) VALUES (1, '2026-12', 'pause_off')`);
+  w.wait(25); await w.pauses(); await w.click(1); assert.equal(n('free_pause'), 0);
+  const w2 = await world(t, '2026-12-31T10:00:00Z'); await w2.click(5000); await w2.pauses(); assert.equal(w2.sent.length, 0);
 });
