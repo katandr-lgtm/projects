@@ -6,8 +6,8 @@ compatibility_date = "2025-09-01"
 
 routes = [
   { pattern = "go.gotracking.cc", custom_domain = true },
-  # The root domain and www only redirect (301) to go.gotracking.cc, so there is one address for search engines.
-  { pattern = "gotracking.cc", custom_domain = true },
+  # www only redirects (301) to go.gotracking.cc. The root domain gotracking.cc is not listed on purpose:
+  # it now shows a separate home page, and adding it here would replace that page with the redirect.
   { pattern = "www.gotracking.cc", custom_domain = true },
 ]
 
@@ -30,3 +30,5 @@ OWNER_EMAIL = "vertexdigitalforge@gmail.com"
 # Stripe LIVE IDs (switched 2026-11-28).
 STRIPE_PRICE_PRO = "price_1UgqNhH1Mu0UzpQ1hJNtaQ6a"
 STRIPE_PORTAL_CONFIG = "bpc_1UgqNiH1Mu0UzpQ1Wqtbza5F"
+# Invoice template "GoTracking Pro" in the live Stripe account, given to each new customer. Remove this line to switch it off.
+STRIPE_INVOICE_TEMPLATE = "inrtem_1Us6UuH1Mu0UzpQ1YuRknLYQ"

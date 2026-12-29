@@ -1229,12 +1229,12 @@ function helpPage(env, request, account) {
 // Stripe
 // ---------------------------------------------------------------------------
 
-async function stripe(env, path, params) {
+async function stripe(env, path, params, idempotencyKey) {
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) body.append(k, String(v));
   const res = await fetch('https://api.stripe.com/v1/' + path, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'Content-Type': 'application/x-www-form-urlencoded', ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }) },
     body,
   });
   const data = await res.json();
@@ -1242,11 +1242,32 @@ async function stripe(env, path, params) {
   return data;
 }
 
-async function checkout(request, env, account) {
+// Stripe gives an invoice template to a customer, and a customer made by the payment page has none on its first invoice.
+// So the customer is made here, before the payment page. If that fails, the payment page makes it as before: an invoice
+// without the template is better than a client who cannot pay. The key makes repeated presses reuse the same customer.
+async function customerWithTemplate(env, account) {
+  const template = env.STRIPE_INVOICE_TEMPLATE;
+  if (!template) return null;
+  try {
+    const c = await stripe(env, 'customers', {
+      email: account.email,
+      'metadata[account_id]': account.id,
+      'invoice_settings[rendering_options][template]': template,
+    }, `customer-${account.id}-${template}`);
+    return c.id;
+  } catch (e) {
+    console.log('invoice template not set: ' + e.message);
+    return null;
+  }
+}
+
+export async function checkout(request, env, account) {
   if (!env.STRIPE_SECRET_KEY || !env.STRIPE_PRICE_PRO) return back('/app/billing', { err: 'Payments are not set up yet.' });
   if (account.plan === 'pro' && account.stripe_subscription_id) return back('/app/billing', { ok: 'You are already on Pro.' });
   const base = origin(env, request);
   try {
+    const newCustomer = account.stripe_customer_id ? null : await customerWithTemplate(env, account);
+    const customer = account.stripe_customer_id || newCustomer;
     const s = await stripe(env, 'checkout/sessions', {
       mode: 'subscription',
       'line_items[0][price]': env.STRIPE_PRICE_PRO,
@@ -1254,8 +1275,11 @@ async function checkout(request, env, account) {
       success_url: `${base}/app/billing?ev=purchase&ok=${encodeURIComponent('Thank you! You are on Pro now.')}`,
       cancel_url: `${base}/app/billing`,
       client_reference_id: account.id,
-      customer: account.stripe_customer_id || undefined,
-      customer_email: account.stripe_customer_id ? undefined : account.email,
+      customer: customer || undefined,
+      customer_email: customer ? undefined : account.email,
+      // the name and address typed on the payment page go on the invoice, as they do for a customer made there
+      'customer_update[name]': newCustomer ? 'auto' : undefined,
+      'customer_update[address]': newCustomer ? 'auto' : undefined,
       allow_promotion_codes: 'true',
       'subscription_data[metadata][account_id]': account.id,
       'metadata[account_id]': account.id,
