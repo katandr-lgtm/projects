@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAmazonUrl, toCartUrl, buildAppLinks, detectClient, validSlug, slugify, openPage, verifyStripeSignature, marketplaceOf } from '../worker.js';
-import { afterLogin, senderFor, usageNotices, verifyResendSignature } from '../worker.js';
+import { afterLogin, senderFor, verifyResendSignature } from '../worker.js';
 import * as emails from '../emails.js';
 import { EMAIL_FLOW, EMAIL_TYPES, emailLog, trackLinks, upgradeState } from '../owner-stats.js';
 
@@ -122,22 +122,6 @@ test('every client email: sender, button target, escaped name, no long dash', ()
   assert.ok(emails.resetEmail(env, `${base}/reset?token=abc`, 'Ann', 2).html.includes(`href="${base}/reset?token=abc"`));
   const video = emails.firstLinkReminderEmail({ ...env, FIRST_LINK_VIDEO_URL: 'https://youtu.be/abc' }, base, name);
   assert.ok(video.html.includes('<a href="https://youtu.be/abc">how to create your first deep link</a>'));
-});
-
-test('a Free client gets one email at 800, 1,000 and 2,000 clicks, from support@', async () => {
-  const seen = new Set(); const sent = []; const realFetch = globalThis.fetch;
-  const DB = { prepare: (sql) => ({ bind: (...a) => ({ run: async () => {
-    if (!/INTO notices/.test(sql)) return { meta: { changes: 1 } };
-    const k = a.join('|'); const isNew = !seen.has(k); seen.add(k); return { meta: { changes: isNew ? 1 : 0 } };
-  } }) }) };
-  globalThis.fetch = async (url, o) => { sent.push(JSON.parse(o.body)); return new Response('{}'); };
-  try {
-    const env = { DB, RESEND_API_KEY: 'x', EMAIL_FROM: 'GoTracking <support@gotracking.cc>', BRAND_NAME: 'GoTracking' };
-    const free = { id: 1, plan: 'free', email: 'a@example.com', name: 'Ann', slug: 'ann' };
-    for (let c = 798; c <= 2005; c++) await usageNotices(env, free, c, 'https://go.gotracking.cc');
-    assert.deepEqual(sent.map((m) => m.subject), ['Your links got 800 clicks, nice!', 'Your links passed 1,000 clicks', 'You\u2019re at double the Free limit']);
-    assert.ok(sent.every((m) => m.from === 'Victoria from GoTracking <support@gotracking.cc>'));
-  } finally { globalThis.fetch = realFetch; }
 });
 
 test('after login only our own workspace pages are opened', () => {

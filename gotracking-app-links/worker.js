@@ -14,6 +14,7 @@ import { PLANS, MARKETPLACES } from './config.js';
 import { esc, fmt, appLayout, plainLayout, ICONS, FAVICON_SVG } from './ui.js';
 import {
   welcomeEmail, firstLinkReminderEmail, nearLimitEmail, overLimitEmail, doubleLimitEmail, proStartedEmail, proEndedEmail, resetEmail,
+  FOLLOW_UPS, followUpEmail,
 } from './emails.js';
 import { EMAIL_FLOW, EMAIL_TYPES, emailLog, trackLinks, upgradeState } from './owner-stats.js';
 import qrcode from 'qrcode-generator';
@@ -28,6 +29,7 @@ export { PLANS, MARKETPLACES };
 
 const CONFIG = {
   warnShare: 0.8, // email a Free client at 80% of the monthly clicks
+  followUpEveryDays: 3, // days between emails to a Free client who is over the limit and still active (1 = every day)
   sessionDays: 30,
   resetHours: 2,
   pbkdf2Iterations: 100000, // the Workers runtime maximum
@@ -43,7 +45,7 @@ const IOS_SCHEME = 'com.amazon.mobile.shopping.web://';
 const ANDROID_PACKAGE = 'com.amazon.mShop.android.shopping';
 
 const RESERVED = new Set([
-  'app', 'owner', 'login', 'logout', 'signup', 'forgot', 'reset', 'stripe', 'api', 'static', 'assets',
+  'app', 'owner', 'login', 'logout', 'stop-reminders', 'signup', 'forgot', 'reset', 'stripe', 'api', 'static', 'assets',
   'www', 'admin', 'pricing', 'terms', 'privacy', 'help', 'support', 'billing', 'about', 'blog', 'docs',
   'favicon.ico', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'brand-referral-bonus', 'features', 'contact',
   'l', 'go', 'link', 'links', 'demo', 'urlgenius-alternative', 'amazon-deep-link-instagram', 'amazon-deep-link-tiktok',
@@ -556,7 +558,7 @@ async function deliver(env, to, m) {
         to: [to],
         subject: m.subject,
         html: `<div style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.5;color:#1a1a1a;max-width:560px">${m.html}<p style="color:#777;font-size:13px;margin-top:24px">${esc(brand(env))}</p></div>`,
-        ...(m.unsubscribe ? { headers: { 'List-Unsubscribe': `<${m.unsubscribe}>` } } : {}),
+        ...(m.unsubscribe ? { headers: { 'List-Unsubscribe': `<${m.unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {}),
       }),
     });
     if (!res.ok) {
@@ -660,29 +662,91 @@ async function noticeOnce(env, accountId, kind) {
   return (r.meta && r.meta.changes) > 0;
 }
 
+// Emails that suggest Pro (800, 1,000 and 2,000 clicks, and the follow-ups): at most one per client per day.
+// The day is stored in the month column of notices.
+const dayKey = (ts = now()) => new Date(ts).toISOString().slice(0, 10);
+
+async function takeUpgradeDay(env, accountId) {
+  const r = await env.DB.prepare(`INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, ?, 'upgrade_day')`)
+    .bind(accountId, dayKey()).run();
+  return (r.meta && r.meta.changes) > 0;
+}
+
 export async function usageNotices(env, account, clicks, base) {
   const plan = PLANS[account.plan] || PLANS.free;
   if (plan.key === 'free') {
-    const warnAt = Math.floor(plan.clickLimit * CONFIG.warnShare);
-    if (clicks >= warnAt && clicks < plan.clickLimit && (await noticeOnce(env, account.id, 'warn'))) {
-      await sendClientEmail(env, account, 'near limit email', nearLimitEmail(env, base, account.name, clicks));
+    if (clicks >= plan.clickLimit && env.OWNER_EMAIL && (await noticeOnce(env, account.id, 'owner_over'))) {
+      await sendEmail(env, env.OWNER_EMAIL, `Free client over limit: ${account.slug}`,
+        `<p>${esc(account.slug)} (${esc(account.email)}) passed ${fmt(plan.clickLimit)} clicks this month on the Free plan.</p><p><a href="${base}/owner">Owner page</a></p>`);
     }
-    if (clicks >= plan.clickLimit * 2 && (await noticeOnce(env, account.id, 'double'))) {
-      await sendClientEmail(env, account, 'double limit email', doubleLimitEmail(env, base, account.name));
-    }
-    if (clicks >= plan.clickLimit && clicks < plan.clickLimit * 2 && (await noticeOnce(env, account.id, 'over'))) {
-      await sendClientEmail(env, account, 'over limit email', overLimitEmail(env, base, account.name));
-      if (env.OWNER_EMAIL) {
-        await sendEmail(env, env.OWNER_EMAIL, `Free client over limit: ${account.slug}`,
-          `<p>${esc(account.slug)} (${esc(account.email)}) passed ${fmt(plan.clickLimit)} clicks this month on the Free plan.</p><p><a href="${base}/owner">Owner page</a></p>`);
-      }
-    }
+    await clickEmail(env, account, clicks, base);
   } else if (clicks >= plan.clickLimit && (await noticeOnce(env, account.id, 'fairuse'))) {
     if (env.OWNER_EMAIL) {
       await sendEmail(env, env.OWNER_EMAIL, `Pro client over fair use: ${account.slug}`,
         `<p>${esc(account.slug)} (${esc(account.email)}) passed ${fmt(plan.clickLimit)} clicks this month on Pro. Links keep working.</p><p><a href="${base}/owner">Owner page</a></p>`);
     }
   }
+}
+
+// The 800, 1,000 or 2,000 clicks email, each once a month. If another email about Pro went out today, it waits for the next day.
+async function clickEmail(env, account, clicks, base) {
+  const limit = PLANS.free.clickLimit;
+  if (clicks < Math.floor(limit * CONFIG.warnShare)) return false;
+  const kind = clicks >= limit * 2 ? 'double' : clicks >= limit ? 'over' : 'warn';
+  const done = await env.DB.prepare(`SELECT 1 FROM notices WHERE account_id = ? AND ((month = ? AND kind = ?) OR (month = ? AND kind = 'upgrade_day')) LIMIT 1`)
+    .bind(account.id, monthKey(), kind, dayKey()).first();
+  if (done || !(await takeUpgradeDay(env, account.id)) || !(await noticeOnce(env, account.id, kind))) return false;
+  if (kind === 'warn') await sendClientEmail(env, account, 'near limit email', nearLimitEmail(env, base, account.name, clicks));
+  else if (kind === 'over') await sendClientEmail(env, account, 'over limit email', overLimitEmail(env, base, account.name));
+  else await sendClientEmail(env, account, 'double limit email', doubleLimitEmail(env, base, account.name));
+  return true;
+}
+
+// Every day (cron): Free clients over the limit whose links got a click in the last 24 hours.
+// Each gets the next follow-up text when followUpEveryDays have passed since the last email about Pro.
+export async function sendFollowUps(env) {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return;
+  const base = (env.PUBLIC_ORIGIN || '').replace(/\/+$/, '');
+  if (!base) return;
+  const res = await env.DB.prepare(`SELECT a.id, a.name, a.email, a.slug, a.plan, u.clicks,
+      (SELECT MAX(month) FROM notices n WHERE n.account_id = a.id AND n.kind = 'upgrade_day') AS last_day,
+      (SELECT COUNT(*) FROM notices n WHERE n.account_id = a.id AND n.kind LIKE 'follow_up_%') AS sent
+    FROM accounts a JOIN usage u ON u.account_id = a.id AND u.month = ?
+    WHERE a.status = 'active' AND a.plan = 'free' AND u.clicks >= ?
+      AND EXISTS (SELECT 1 FROM clicks c WHERE c.account_id = a.id AND c.ts > ?)
+    LIMIT 500`).bind(monthKey(), PLANS.free.clickLimit, now() - 86400000).all();
+  for (const a of res.results || []) {
+    // The 1,000 or 2,000 clicks email comes first if it is still due.
+    if (await clickEmail(env, a, a.clicks, base)) continue;
+    if (a.last_day && a.last_day > dayKey(now() - CONFIG.followUpEveryDays * 86400000)) continue;
+    if (await env.DB.prepare(`SELECT 1 FROM notices WHERE account_id = ? AND kind = 'no_followups' LIMIT 1`).bind(a.id).first()) continue;
+    if (!(await takeUpgradeDay(env, a.id))) continue;
+    await env.DB.prepare('INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, ?, ?)')
+      .bind(a.id, monthKey(), `follow_up_${a.sent + 1}`).run();
+    const n = (a.sent % FOLLOW_UPS) + 1;
+    const stop = `${base}/stop-reminders?a=${a.id}&s=${await stopSignature(env, a.id)}`;
+    await sendClientEmail(env, a, `follow-up ${n} email`, followUpEmail(env, base, a.name, a.clicks, n, stop));
+  }
+}
+
+// The "Stop these reminders" link in the follow-ups. Opening it only shows a button, because mail scanners open links too.
+// A POST switches the follow-ups off: from that button, or from the mail app's own unsubscribe button.
+async function stopSignature(env, accountId) {
+  return hex(await hmac(env.APP_SECRET, `stop-reminders:${accountId}`)).slice(0, 32);
+}
+
+async function stopReminders(request, env, url) {
+  const id = Number(url.searchParams.get('a'));
+  const sig = String(url.searchParams.get('s') || '');
+  if (!env.APP_SECRET || !Number.isInteger(id) || id < 1 || !safeEqual(await stopSignature(env, id), sig)) {
+    return html(messagePage(env, 'Link not found', 'This link is not complete. Reply to our email and we will stop the reminders for you.'), 404);
+  }
+  if (request.method !== 'POST') {
+    return html(layout(env, 'Stop reminders', `<div class="card center"><h1>Stop these reminders?</h1><p class="muted">Your links keep working either way.</p><form method="post" action="/stop-reminders?a=${id}&amp;s=${esc(sig)}"><button class="btn lg block">Stop reminders</button></form></div>`));
+  }
+  const r = await env.DB.prepare(`INSERT OR IGNORE INTO notices (account_id, month, kind) VALUES (?, 'once', 'no_followups')`).bind(id).run();
+  if (r.meta && r.meta.changes) await logEvent(env, id, 'reminders_off', '', request);
+  return html(messagePage(env, 'Done', 'We will not send you these reminders again. Your links keep working.'));
 }
 
 // ---------------------------------------------------------------------------
@@ -1485,6 +1549,7 @@ async function stripeWebhook(request, env) {
         .bind(active ? 'pro' : 'free', deleted ? 'canceled' : obj.status, obj.customer, active ? obj.id : null, a.id).run();
       if ((a.sub_status || '') !== (deleted ? 'canceled' : obj.status)) await logEvent(env, a.id, 'subscription', deleted ? 'canceled' : String(obj.status || ''));
       if (a.plan === 'pro' && !active) {
+        await takeUpgradeDay(env, a.id); // no other email about Pro on the same day
         await sendClientEmail(env, a, 'Pro ended email', proEndedEmail(env, base, a.name));
       }
     }
@@ -1803,7 +1868,8 @@ async function ownerAccountPage(env, request, url, id) {
     const why = step.label === 'Welcome' && beforeTracking ? 'not recorded, they signed up before tracking' : 'not sent';
     return `<tr>${head(step.label)}<td class="small muted" colspan="4">${why}</td></tr>`;
   }).join('');
-  const emailHtml = `<div class="card"><h2>Emails to this customer</h2><div class="scroll"><table style="min-width:760px"><tr><th>Email</th><th>Sent (UTC)</th><th>Delivered</th><th>Opened</th><th>Clicked the button</th></tr>${emailRows}</table></div>
+  const remindersOff = (noticeRes.results || []).some((n) => n.kind === 'no_followups');
+  const emailHtml = `<div class="card"><h2>Emails to this customer</h2>${remindersOff ? '<p class="warn">They turned off the follow-ups about Pro.</p>' : ''}<div class="scroll"><table style="min-width:760px"><tr><th>Email</th><th>Sent (UTC)</th><th>Delivered</th><th>Opened</th><th>Clicked the button</th></tr>${emailRows}</table></div>
 <p class="small muted" style="margin:8px 0 0">Opens are approximate: some mail apps hide them, and some open every email by themselves. A click is a surer sign.${env.RESEND_WEBHOOK_SECRET ? '' : ' Delivered shows after the Resend webhook is connected.'}</p><p class="small"><a href="mailto:${esc(a.email)}">Write to this customer</a></p></div>`;
 
   const activityHtml = `<div class="card"><h2>Activity</h2>${events.length ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>What</th><th>Details</th><th>Device</th><th>Country</th></tr>${events.map(eventRow).join('')}</table></div>` : `<p class="muted">Nothing recorded yet. Logins, pages opened, link errors and payment steps are recorded since ${ACTIVITY_SINCE}.</p>`}</div>`;
@@ -1911,6 +1977,8 @@ async function route(request, env, ctx) {
   if (path === '/forgot') return method === 'POST' ? handleForgot(request, env) : html(forgotPage(env, url));
   if (path === '/reset') return method === 'POST' ? handleReset(request, env) : html(resetPage(env, url));
 
+  if (path === '/stop-reminders') return stopReminders(request, env, url);
+
   if (path === '/owner') return html(await ownerPage(env, request, url), 200, { 'X-Robots-Tag': 'noindex' });
   if (path === '/owner/login' && method === 'POST') {
     const f = await form(request);
@@ -2017,5 +2085,6 @@ export default {
       env.DB.prepare('DELETE FROM emails WHERE ts < ?').bind(now() - CONFIG.keepClicksDays * 86400000),
     ]);
     await sendFirstLinkReminders(env);
+    await sendFollowUps(env);
   },
 };

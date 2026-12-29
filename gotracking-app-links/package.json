@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --local",
-    "test": "node --test test/unit.test.mjs"
+    "test": "node --test test/unit.test.mjs test/followups.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
