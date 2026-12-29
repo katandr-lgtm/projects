@@ -1980,7 +1980,7 @@ async function ownerAccountPage(env, request, url, id) {
   const activityHtml = `<div class="card"><h2>Activity</h2>${events.length ? `<div class="scroll"><table><tr><th>Time (UTC)</th><th>What</th><th>Details</th><th>Device</th><th>Country</th></tr>${events.map(eventRow).join('')}</table></div>` : `<p class="muted">Nothing recorded yet. Logins, pages opened, link errors and payment steps are recorded since ${ACTIVITY_SINCE}.</p>`}</div>`;
 
   const body = `${flash(url)}<p class="small"><a href="/owner">All customers</a></p>
-<div class="ph"><div><h1>${esc(a.name)} <span class="muted" style="font-weight:400">/${esc(a.slug)}</span></h1>${unpauseButton(a)}<p class="muted">${esc(a.email)} · joined ${fmtTime(a.created_at)} UTC · last seen ${firsts.last_seen ? ago(firsts.last_seen) : 'unknown'} · ${ownerStatus(a)}${unsubscribed ? ` · ${UNSUBSCRIBED}` : ''}</p></div></div>
+<div class="ph"><div><h1>${esc(a.name)} <span class="muted" style="font-weight:400">/${esc(a.slug)}</span></h1>${isLimitPaused(a) ? `<div style="margin:10px 0">${unpauseButton(a)}</div>` : ''}<p class="muted">${esc(a.email)} · joined ${fmtTime(a.created_at)} UTC · last seen ${firsts.last_seen ? ago(firsts.last_seen) : 'unknown'} · ${ownerStatus(a)}${unsubscribed ? ` · ${UNSUBSCRIBED}` : ''}</p></div></div>
 <div class="grid" style="margin-bottom:18px">
 ${stat('Plan', esc(plan.name), billing)}
 ${stat('Links', fmt(links.length), `${fmt(links.filter((l) => !l.disabled).length)} on, ${fmt(links.filter((l) => hasTag(l.dest_url)).length)} with Attribution tag`)}
