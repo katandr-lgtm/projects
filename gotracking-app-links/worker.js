@@ -1710,7 +1710,7 @@ async function ownerPage(env, request, url) {
   ];
   const share = (list, test) => {
     const n = list.filter(test).length;
-    return `<b>${fmt(n)}</b> <span class="small muted">of ${fmt(list.length)}</span>`;
+    return list.length ? `<b>${fmt(n)}</b> <span class="small muted">of ${fmt(list.length)}</span>` : '<span class="small muted">no data yet</span>';
   };
   const upgradeCard = `<div class="card"><h2>Upgrade attempts</h2><table><tr><th></th><th>Customers with links</th><th>All customers</th></tr>${upgradeSteps.map(([k, test]) => `<tr><td>${k}</td><td>${share(linkMakers, test)}</td><td>${share(accounts, test)}</td></tr>`).join('')}</table>
 <p class="small muted" style="margin:8px 0 0">Pressing Upgrade to Pro opens the Stripe payment page. Recorded since ${ACTIVITY_SINCE}, earlier attempts are not shown.</p></div>`;
